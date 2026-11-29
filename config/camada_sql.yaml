@@ -1,0 +1,48 @@
+# Configuração da Camada SQL, Catálogos Trino e dbt Core — Etapa 5
+camada_sql:
+  trino:
+    host: enl_trino
+    porta: 8085
+    usuario: enl_analitico
+    catalogo_silver: enl_silver
+    schema_silver: noticias_limpas
+    catalogo_gold: enl_gold
+    schema_gold: marts_analiticos
+    diretorio_catalogos: ./volumes/enl_trino_catalog
+    catalogos_obrigatorios:
+      - enl_silver
+      - enl_gold
+
+  dbt:
+    nome_projeto: enterprise_news_dbt
+    diretorio_projeto: ./dbt_enterprise_news
+    perfil: enterprise_news_trino
+    target_padrao: prod
+    camadas_modelos:
+      - staging
+      - intermediate
+      - marts
+    modelos_obrigatorios:
+      - stg_noticias_silver
+      - stg_execucao_feeds
+      - stg_qualidade_lotes
+      - int_noticias_enriquecidas
+      - int_metricas_fontes
+      - mart_volume_diario
+      - mart_desempenho_fontes
+      - mart_distribuicao_categorias
+      - mart_frescor_ingestao
+      - mart_qualidade_dados
+    tipos_testes_obrigatorios:
+      - not_null
+      - unique
+      - relationships
+      - accepted_values
+
+  consultas_analiticas:
+    - volume_diario
+    - desempenho_fontes
+    - distribuicao_categorias
+    - frescor_ingestao
+    - qualidade_dados
+

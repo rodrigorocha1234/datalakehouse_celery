@@ -1,0 +1,82 @@
+# Configuração de Governança, OpenMetadata, Linhagem, Qualidade e LGPD — Etapa 6
+governanca:
+  openmetadata:
+    api_url: http://enl_openmetadata:8585/api/v1
+    servico_banco_operacional: enl_postgres_operacional
+    servico_storage_lakehouse: enl_s3_medallion
+    servico_trino_analitico: enl_trino_lakehouse
+    servico_pipeline_orquestracao: enl_celery_spark_dbt
+    owner_padrao: equipe_engenharia_dados
+    dominio_governanca: jornalismo_analitico
+
+  glossario:
+    nome_glossario: GlossarioEnterpriseNews
+    termos:
+      - id: feed_rss_g1
+        nome: Feed RSS G1
+        definicao: Fonte pública sindicalizada em XML/RSS 2.0 do portal G1 configurada em config/g1_rss.yaml.
+        owner: equipe_engenharia_dados
+        classificacao_lgpd: DADO_PUBLICO_EDITORIAL
+      - id: dedup_hash
+        nome: Hash de Deduplicação
+        definicao: Identificador SHA-256 determinístico calculado sobre feed_id, guid, link e título.
+        owner: equipe_engenharia_dados
+        classificacao_lgpd: METADADO_TECNICO
+      - id: url_canonica
+        nome: URL Canônica
+        definicao: Endereço HTTPS higienizado sem parâmetros de rastreamento (UTM, fbclid, gclid).
+        owner: equipe_governanca_dados
+        classificacao_lgpd: DADO_PUBLICO_EDITORIAL
+      - id: quarentena_medallion
+        nome: Quarentena Medallion
+        definicao: Isolamento auditável no bucket enl-quarentena de payloads ou registros que violam contratos.
+        owner: equipe_qualidade_dados
+        classificacao_lgpd: METADADO_TECNICO
+      - id: atraso_ingestao
+        nome: Atraso de Ingestão (Ingestion Lag)
+        definicao: Diferença em segundos entre published_at_utc e collected_at_utc.
+        owner: equipe_arquitetura_lakehouse
+        classificacao_lgpd: METADADO_TECNICO
+
+  ativos_obrigatorios:
+    - rss.g1_feeds
+    - postgres.enl_operacional.enl_controle_feeds
+    - postgres.enl_operacional.enl_bronze_lotes
+    - s3.enl_bronze.payload_bruto
+    - s3.enl_quarentena.registros_isolados
+    - trino.enl_silver.noticias_limpas.silver_noticias_limpas
+    - trino.enl_gold.marts_analiticos.dim_source
+    - trino.enl_gold.marts_analiticos.dim_date
+    - trino.enl_gold.marts_analiticos.dim_category
+    - trino.enl_gold.marts_analiticos.dim_language
+    - trino.enl_gold.marts_analiticos.fact_news
+    - trino.enl_gold.marts_analiticos.fact_feed_execution
+    - trino.enl_gold.marts_analiticos.fact_data_quality
+    - trino.enl_gold.marts_analiticos.mart_volume_diario
+    - trino.enl_gold.marts_analiticos.mart_desempenho_fontes
+    - trino.enl_gold.marts_analiticos.mart_distribuicao_categorias
+    - trino.enl_gold.marts_analiticos.mart_frescor_ingestao
+    - trino.enl_gold.marts_analiticos.mart_qualidade_dados
+    - superset.dashboards_analiticos
+
+  dimensoes_qualidade:
+    limiar_minimo_completude: 0.95
+    limiar_minimo_validade: 0.90
+    limiar_minimo_unicidade: 1.00
+    atraso_maximo_frescor_segundos: 7200.0
+
+  lgpd_retencao:
+    base_legal: Legítimo interesse e conteúdo jornalístico tornado manifestamente público (Art. 7º, § 4º, LGPD)
+    licenciamento_rss: Uso restrito aos metadados e resumos disponibilizados no feed RSS oficial, sem scraping externo
+    minimizacao_ativa: true
+    campos_proibidos_pii:
+      - cpf
+      - rg
+      - email_pessoal
+      - telefone_pessoal
+      - endereco_residencial
+    dias_retencao_bronze: 365
+    dias_retencao_silver: 730
+    dias_retencao_gold: 1825
+    dias_retencao_quarentena: 90
+

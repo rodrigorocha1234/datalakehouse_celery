@@ -41,4 +41,7 @@ volumes_obrigatorios:
   - ./volumes/enl_spark_worker
   - ./volumes/enl_spark_client
   - ./volumes/enl_spark_jobs
+  - ./volumes/enl_openmetadata
+  - ./volumes/enl_superset
+  - ./volumes/enl_loki
 

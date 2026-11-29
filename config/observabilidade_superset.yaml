@@ -1,0 +1,58 @@
+# Configuração do Apache Superset (5 Dashboards), Telemetria e Alertas — Etapa 7
+observabilidade_analytics:
+  superset:
+    url_base: http://enl_superset:8088
+    uri_sqlalchemy_trino: trino://enl_analitico@enl_trino:8085/enl_gold/marts_analiticos
+    papel_leitura_segura: AnalistaLeituraLakehouse
+    ocultar_colunas_sensiveis: true
+    dashboards:
+      - slug: news_overview
+        titulo: News Overview
+        mart_origem: mart_volume_diario
+        metrica_principal: total_news
+        sql_card: >-
+          SELECT date_key, full_date_iso, total_news, distinct_sources, distinct_categories
+          FROM mart_volume_diario ORDER BY date_key ASC
+      - slug: rss_monitoring
+        titulo: RSS Monitoring
+        mart_origem: mart_desempenho_fontes
+        metrica_principal: acceptance_rate
+        sql_card: >-
+          SELECT feed_id, total_batches, total_accepted_news, total_quarantined, acceptance_rate
+          FROM mart_desempenho_fontes ORDER BY feed_id ASC
+      - slug: data_quality
+        titulo: Data Quality
+        mart_origem: mart_qualidade_dados
+        metrica_principal: pass_rate
+        sql_card: >-
+          SELECT batch_id, pass_rate, total_valid_records, total_quarantined_records, quality_status
+          FROM mart_qualidade_dados ORDER BY batch_id ASC
+      - slug: lakehouse_operations
+        titulo: Lakehouse Operations
+        mart_origem: mart_frescor_ingestao
+        metrica_principal: avg_ingestion_lag_seconds
+        sql_card: >-
+          SELECT feed_id, latest_published_at_utc, latest_collected_at_utc,
+          avg_ingestion_lag_seconds, max_ingestion_lag_seconds
+          FROM mart_frescor_ingestao ORDER BY feed_id ASC
+      - slug: news_analytics
+        titulo: News Analytics
+        mart_origem: mart_distribuicao_categorias
+        metrica_principal: percentage_share
+        sql_card: >-
+          SELECT category_name, total_news, percentage_share
+          FROM mart_distribuicao_categorias ORDER BY total_news DESC
+
+  telemetria:
+    servico_otel: enterprise-news-lakehouse
+    endpoint_loki: http://enl_loki:3100/loki/api/v1/push
+    endpoint_prometheus: http://prometheus:9090
+    prefixo_metricas_prometheus: enl_lakehouse
+
+  regras_alerta:
+    minimo_workers_ativos: 1
+    maximo_mensagens_fila_represada: 500
+    maximo_feeds_falhos: 3
+    atraso_maximo_gold_segundos: 3600.0
+    taxa_minima_qualidade_alerta: 0.90
+
