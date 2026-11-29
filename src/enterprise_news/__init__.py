@@ -144,6 +144,13 @@ from enterprise_news.transformacao_medallion import (
     limpar_texto_editorial,
     normalizar_url_canonica,
 )
+from enterprise_news.validacao_escala import (
+    RelatorioEntregaPontaAPonta,
+    RelatorioEscalaCemFeeds,
+    SimuladorEscalaFeeds,
+    TransporteSimuladoEscalaRss,
+    ValidadorPontaAPonta,
+)
 
 __all__ = [
     "AlertaOperacionalDisparado",
@@ -237,6 +244,8 @@ __all__ = [
     "RelatorioAuditoriaLgpd",
     "RelatorioCatalogoOpenMetadata",
     "RelatorioDashboardsSuperset",
+    "RelatorioEntregaPontaAPonta",
+    "RelatorioEscalaCemFeeds",
     "RelatorioExecucaoDbtSql",
     "RelatorioLoteIngestaoRss",
     "RelatorioQualidadeLote",
@@ -254,12 +263,15 @@ __all__ = [
     "ServicoCamadaBronze",
     "ServicoComposeInspecionado",
     "SeveridadeAlerta",
+    "SimuladorEscalaFeeds",
     "SpanOpenTelemetry",
     "StatusExecucaoFeed",
     "TermoGlossarioNegocio",
     "TransformadorBronzeSilver",
     "TransformadorSilverGold",
     "TransporteRequestsHttp",
+    "TransporteSimuladoEscalaRss",
+    "ValidadorPontaAPonta",
     "ValidadorQualidadeExpectativas",
     "ValorYaml",
     "ValorYamlPrimitivo",
