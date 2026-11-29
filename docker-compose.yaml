@@ -410,6 +410,117 @@ services:
       news-network:
         ipv4_address: 172.28.50.44
 
+  enl_trino:
+    image: trinodb/trino:484
+    container_name: enl_trino
+    hostname: enl-trino
+    profiles: [enl_sql]
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+    ports:
+      - "127.0.0.1:${ENL_TRINO_PORT:-8085}:8080"
+    volumes:
+      - ./volumes/enl_trino_catalog:/etc/trino/catalog:ro
+      - ./volumes/enl_trino:/data/trino
+    depends_on:
+      enl_storage:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/v1/info || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      news-network:
+        ipv4_address: 172.28.50.45
+
+  enl_openmetadata:
+    image: openmetadata/server:1.5.8
+    container_name: enl_openmetadata
+    hostname: enl-openmetadata
+    profiles: [enl_governanca]
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+      DB_DRIVER_CLASS: org.postgresql.Driver
+      DB_SCHEME: postgresql
+      DB_USE_SSL: "false"
+      DB_USER: ${ENL_POSTGRES_USER:-enl_postgres}
+      DB_USER_PASSWORD: ${ENL_POSTGRES_PASSWORD:-enl_postgres_dev}
+      DB_HOST: enl_postgres
+      DB_PORT: "5432"
+      OM_DATABASE: ${ENL_POSTGRES_DB:-enl_operacional}
+    ports:
+      - "127.0.0.1:${ENL_OPENMETADATA_PORT:-8585}:8585"
+      - "127.0.0.1:${ENL_OPENMETADATA_ADMIN_PORT:-8586}:8586"
+    volumes:
+      - ./volumes/enl_openmetadata:/opt/openmetadata/conf
+    depends_on:
+      enl_postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8585/api/v1/system/version || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      news-network:
+        ipv4_address: 172.28.50.46
+
+  enl_superset:
+    image: apache/superset:4.0.2
+    container_name: enl_superset
+    hostname: enl-superset
+    profiles: [enl_analytics]
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+      SUPERSET_SECRET_KEY: ${ENL_SUPERSET_SECRET_KEY:-enl_superset_chave_dev_segura}
+      SQLALCHEMY_DATABASE_URI: postgresql://${ENL_POSTGRES_USER:-enl_postgres}:${ENL_POSTGRES_PASSWORD:-enl_postgres_dev}@enl_postgres:5432/${ENL_POSTGRES_DB:-enl_operacional}
+    ports:
+      - "127.0.0.1:${ENL_SUPERSET_PORT:-8088}:8088"
+    volumes:
+      - ./volumes/enl_superset:/app/superset_home
+    depends_on:
+      enl_postgres:
+        condition: service_healthy
+      enl_trino:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8088/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      news-network:
+        ipv4_address: 172.28.50.47
+
+  enl_loki:
+    image: grafana/loki:3.1.0
+    container_name: enl_loki
+    hostname: enl-loki
+    profiles: [enl_analytics]
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+    ports:
+      - "127.0.0.1:${ENL_LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./volumes/enl_loki:/loki
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3100/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      news-network:
+        ipv4_address: 172.28.50.48
+
 networks:
   news-network:
     driver: bridge

@@ -10,11 +10,18 @@ from enterprise_news.gestao_configuracao.configuracao_fundacao import (
     ConfiguracaoFundacao,
     ConfiguracaoVolumes,
 )
+from enterprise_news.gestao_configuracao.configuracao_governanca import (
+    ConfiguracaoGovernanca,
+)
 from enterprise_news.gestao_configuracao.configuracao_medallion import ConfiguracaoMedallion
+from enterprise_news.gestao_configuracao.configuracao_observabilidade import (
+    ConfiguracaoObservabilidade,
+)
 from enterprise_news.gestao_configuracao.configuracao_rss import (
     ConfiguracaoFeedRss,
     ConfiguracaoRss,
 )
+from enterprise_news.gestao_configuracao.configuracao_sql import ConfiguracaoCamadaSql
 from enterprise_news.gestao_configuracao.validadores_yaml import (
     MapaYaml,
     ValorYaml,
@@ -232,6 +239,30 @@ class CarregadorConfiguracao:
         mapa = cls.carregar_mapa_yaml(caminho_arquivo)
         return ConfiguracaoMedallion.carregar_de_mapa(mapa)
 
+    @classmethod
+    def carregar_configuracao_sql(cls, caminho_arquivo: Path) -> ConfiguracaoCamadaSql:
+        """Carrega e valida o arquivo config/camada_sql.yaml."""
+        mapa = cls.carregar_mapa_yaml(caminho_arquivo)
+        return ConfiguracaoCamadaSql.carregar_de_mapa(mapa)
+
+    @classmethod
+    def carregar_configuracao_governanca(
+        cls,
+        caminho_arquivo: Path,
+    ) -> ConfiguracaoGovernanca:
+        """Carrega e valida o arquivo config/governanca_openmetadata.yaml."""
+        mapa = cls.carregar_mapa_yaml(caminho_arquivo)
+        return ConfiguracaoGovernanca.carregar_de_mapa(mapa)
+
+    @classmethod
+    def carregar_configuracao_observabilidade(
+        cls,
+        caminho_arquivo: Path,
+    ) -> ConfiguracaoObservabilidade:
+        """Carrega e valida o arquivo config/observabilidade_superset.yaml."""
+        mapa = cls.carregar_mapa_yaml(caminho_arquivo)
+        return ConfiguracaoObservabilidade.carregar_de_mapa(mapa)
+
 
 def carregar_configuracao_bronze_padrao(
     caminho_yaml: str = "config/camada_bronze.yaml",
@@ -245,4 +276,25 @@ def carregar_configuracao_medallion_padrao(
 ) -> ConfiguracaoMedallion:
     """Carrega a configuração YAML das camadas Silver e Gold a partir do caminho informado."""
     return CarregadorConfiguracao.carregar_configuracao_medallion(Path(caminho_yaml))
+
+
+def carregar_configuracao_sql_padrao(
+    caminho_yaml: str = "config/camada_sql.yaml",
+) -> ConfiguracaoCamadaSql:
+    """Carrega a configuração YAML da camada SQL (Trino/dbt) a partir do caminho informado."""
+    return CarregadorConfiguracao.carregar_configuracao_sql(Path(caminho_yaml))
+
+
+def carregar_configuracao_governanca_padrao(
+    caminho_yaml: str = "config/governanca_openmetadata.yaml",
+) -> ConfiguracaoGovernanca:
+    """Carrega a configuração YAML de governança e OpenMetadata a partir do caminho informado."""
+    return CarregadorConfiguracao.carregar_configuracao_governanca(Path(caminho_yaml))
+
+
+def carregar_configuracao_observabilidade_padrao(
+    caminho_yaml: str = "config/observabilidade_superset.yaml",
+) -> ConfiguracaoObservabilidade:
+    """Carrega a configuração YAML do Superset e observabilidade a partir do caminho informado."""
+    return CarregadorConfiguracao.carregar_configuracao_observabilidade(Path(caminho_yaml))
 

@@ -1,0 +1,16 @@
+enterprise_news_trino:
+  target: prod
+  outputs:
+    prod:
+      type: trino
+      method: none
+      user: enl_analitico
+      host: enl_trino
+      port: 8085
+      database: enl_gold
+      schema: marts_analiticos
+      threads: 4
+      http_scheme: http
+      session_properties:
+        query_max_run_time: "5m"
+

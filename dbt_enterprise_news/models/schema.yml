@@ -1,0 +1,108 @@
+version: 2
+
+models:
+  - name: stg_noticias_silver
+    description: "Camada staging sobre os arquivos Parquet da camada Silver (enl_silver)."
+    columns:
+      - name: dedup_hash
+        description: "Hash SHA-256 único da notícia."
+        tests:
+          - not_null
+          - unique
+      - name: feed_id
+        description: "Identificador do feed RSS de origem."
+        tests:
+          - not_null
+      - name: language_code
+        description: "Código de idioma normalizado."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["pt-BR"]
+
+  - name: int_noticias_enriquecidas
+    description: "Join dimensional da fact_news com dim_source, dim_date, dim_category e dim_language."
+    columns:
+      - name: news_key
+        tests:
+          - not_null
+          - unique
+      - name: source_key
+        tests:
+          - not_null
+          - relationships:
+              to: dim_source
+              field: source_key
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              to: dim_date
+              field: date_key
+      - name: category_key
+        tests:
+          - not_null
+          - relationships:
+              to: dim_category
+              field: category_key
+
+  - name: mart_volume_diario
+    description: "Data Mart 1: Volume diário de notícias, fontes distintas e categorias distintas."
+    columns:
+      - name: date_key
+        tests:
+          - not_null
+          - unique
+          - relationships:
+              to: dim_date
+              field: date_key
+      - name: total_news
+        tests:
+          - not_null
+
+  - name: mart_desempenho_fontes
+    description: "Data Mart 2: Desempenho de coleta, aceitação, deduplicação e quarentena por feed."
+    columns:
+      - name: feed_id
+        tests:
+          - not_null
+          - unique
+      - name: acceptance_rate
+        tests:
+          - not_null
+
+  - name: mart_distribuicao_categorias
+    description: "Data Mart 3: Participação editorial e volume por categoria."
+    columns:
+      - name: category_name
+        tests:
+          - not_null
+          - unique
+      - name: total_news
+        tests:
+          - not_null
+
+  - name: mart_frescor_ingestao
+    description: "Data Mart 4: Latência e frescor de ingestão por feed RSS."
+    columns:
+      - name: feed_id
+        tests:
+          - not_null
+          - unique
+      - name: avg_ingestion_lag_seconds
+        tests:
+          - not_null
+
+  - name: mart_qualidade_dados
+    description: "Data Mart 5: Índice de aprovação de qualidade Great Expectations por lote."
+    columns:
+      - name: batch_id
+        tests:
+          - not_null
+          - unique
+      - name: quality_status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["SAUDAVEL", "ATENCAO"]
+

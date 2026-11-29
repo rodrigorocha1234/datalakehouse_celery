@@ -83,3 +83,40 @@ class ErroDerivaSchema(ErroTransformacaoMedallion):
 @final
 class ErroQualidadeDados(ErroTransformacaoMedallion):
     """Exceção lançada quando o índice de qualidade fica abaixo do limiar mínimo configurado."""
+
+
+class ErroCamadaSql(RuntimeError):
+    """Exceção base para falhas nos catálogos Trino, modelos dbt ou consultas SQL."""
+
+
+@final
+class ErroCatalogoTrino(ErroCamadaSql):
+    """Exceção lançada quando um catálogo Trino apresenta configuração inválida ou colisão."""
+
+
+@final
+class ErroContratoDbt(ErroCamadaSql):
+    """Exceção lançada quando um teste de contrato dbt falha."""
+
+
+class ErroGovernancaCatalogo(RuntimeError):
+    """Exceção base para falhas de governança, catálogo OpenMetadata, linhagem ou LGPD."""
+
+
+@final
+class ErroCatalogoOpenMetadata(ErroGovernancaCatalogo):
+    """Exceção lançada quando ocorre falha ao registrar ativos, glossário ou linhagem."""
+
+
+@final
+class ErroConformidadeLgpd(ErroGovernancaCatalogo):
+    """Exceção lançada quando um registro viola a política de minimização ou retenção LGPD."""
+
+
+class ErroObservabilidadeAnalytics(RuntimeError):
+    """Exceção base para falhas em dashboards Superset, métricas, traces ou alertas."""
+
+
+@final
+class ErroDashboardSuperset(ErroObservabilidadeAnalytics):
+    """Exceção lançada quando um dashboard Superset falha na validação de query ou segurança."""
