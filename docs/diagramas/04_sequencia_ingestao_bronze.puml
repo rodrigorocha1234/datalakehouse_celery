@@ -1,0 +1,48 @@
+@startuml 04_sequencia_ingestao_bronze
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam shadowing false
+
+title Fluxo de Ingestão RSS, Retries, Lock, DLQ e Persistência Idempotente Bronze
+
+actor "Celery Beat" as Beat
+participant "OrquestradorIngestaoRss" as Orq
+participant "RepositorioOperacional\n(PostgreSQL)" as PG
+participant "ColetorFeedRss\n(RateLimit + HTTP)" as Coletor
+participant "Feed RSS G1\n(HTTPS)" as G1
+participant "ServicoCamadaBronze\n(S3 + Checkpoints)" as Bronze
+database "enl_storage\n(RustFS S3)" as S3
+
+Beat -> Orq : executar_tarefa_feed(feed_id)
+Orq -> PG : adquirir_bloqueio_feed(feed_id, ttl=300s)
+alt Lock já ativo
+  PG --> Orq : False
+  Orq --> Beat : ErroConcorrenciaFeed
+else Lock adquirido
+  PG --> Orq : True
+  Orq -> PG : obter_estado_http(feed_id)
+  PG --> Orq : ETag / Last-Modified
+  Orq -> Coletor : coletar_feed(feed, estado_anterior)
+  Coletor -> G1 : GET HTTPS (If-None-Match / If-Modified-Since)
+  alt HTTP 304 Not Modified
+    G1 --> Coletor : 304
+    Coletor --> Orq : nao_modificado=True
+    Orq -> PG : registrar_execucao(NAO_MODIFICADO_304)
+  else HTTP 429 / 503 / Timeout
+    G1 --> Coletor : 429 (Retry-After) ou 503
+    Coletor --> Orq : ErroTransporteHttpRss
+    note over Orq : Backoff exponencial + jitter\naté max_retries
+    Orq -> PG : registrar_dlq(enl.ops.dlq / enl.dlx) se exaurido
+  else HTTP 200 OK
+    G1 --> Coletor : XML RSS 2.0
+    Coletor --> Orq : Notícias extraídas + ETag
+    Orq -> Bronze : persistir_lote_bruto(feed, resposta)
+    Bronze -> S3 : PUT idempotente payload.xml (SHA-256)
+    Bronze -> S3 : PUT idempotente itens/*.json (SHA-256)
+    Bronze --> Orq : CONCLUIDO (sem duplicidade)
+    Orq -> PG : salvar_estado_http + registrar_noticias + registrar_execucao(SUCESSO)
+  end
+  Orq -> PG : liberar_bloqueio_feed(feed_id)
+end
+@enduml

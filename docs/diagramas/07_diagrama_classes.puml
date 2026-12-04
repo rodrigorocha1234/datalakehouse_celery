@@ -1,0 +1,127 @@
+@startuml 07_diagrama_classes
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 8
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+
+title Enterprise News Lakehouse — Diagrama de Classes (Principais Contratos e Serviços)
+
+interface TransporteHttpProtocolo <<Protocol>> {
+  + buscar_recurso(url: str, cabecalhos: Mapping, timeout: int): RespostaHttpBruta
+}
+
+interface RepositorioOperacionalProtocolo <<Protocol>> {
+  + obter_estado_http(feed_id: str): EstadoHttpFeed | None
+  + salvar_estado_http(estado: EstadoHttpFeed): None
+  + adquirir_bloqueio_feed(feed_id: str, duracao_s: int): bool
+  + liberar_bloqueio_feed(feed_id: str): None
+  + registrar_noticias(feed_id: str, noticias: tuple): tuple[int, int]
+  + registrar_execucao(registro: RegistroExecucaoFeed): None
+  + registrar_dlq(registro: RegistroDlqFeed): None
+}
+
+interface ClienteObjectStorageProtocolo <<Protocol>> {
+  + objeto_existe(bucket: str, chave: str): bool
+  + gravar_objeto_idempotente(bucket, chave, bytes, tipo, meta): tuple[ObjetoS3Armazenado, bool]
+  + ler_objeto(bucket: str, chave: str): ObjetoS3Armazenado
+  + listar_chaves_prefixo(bucket: str, prefixo: str): tuple[str, ...]
+}
+
+class CarregadorConfiguracao <<final>> {
+  + {static} carregar_mapa_yaml(caminho: Path): MapaYaml
+  + {static} carregar_configuracao_rss(caminho: Path): ConfiguracaoRss
+  + {static} carregar_configuracao_fundacao(caminho: Path): ConfiguracaoFundacao
+  + {static} carregar_configuracao_bronze(caminho: Path): ConfiguracaoBronze
+}
+
+class ColetorFeedRss <<final>> {
+  - _configuracao_rss: ConfiguracaoRss
+  - _transporte_http: TransporteHttpProtocolo
+  - _limitador_taxa: LimitadorTaxaDominio
+  + coletar_feed(feed: ConfiguracaoFeedRss, estado: EstadoHttpFeed | None): ResultadoColetaFeed
+}
+
+class PoliticaRetentativa <<final>> {
+  - _maximo_tentativas: int
+  - _recuo_base_segundos: int
+  - _recuo_maximo_segundos: int
+  + calcular_atraso_segundos(tentativa: int, retry_after: float | None): float
+}
+
+class OrquestradorIngestaoRss <<final>> {
+  - _coletor_rss: ColetorFeedRss
+  - _repositorio: RepositorioOperacionalProtocolo
+  - _politica_retentativa: PoliticaRetentativa
+  + construir_agenda_beat(): dict[str, EntradaAgendaBeat]
+  + executar_tarefa_feed(identificador_feed: str): RegistroExecucaoFeed
+  + despachar_grupo_feeds_elegiveis(): RelatorioDespachoLote
+}
+
+class ServicoCamadaBronze <<final>> {
+  - _config: ConfiguracaoBronze
+  - _cliente_s3: ClienteObjectStorageProtocolo
+  - _checkpoints: RepositorioCheckpointsBronzeSql
+  + persistir_lote_bruto(feed, resposta, momento_utc): ResultadoPersistenciaBronze
+  + reprocessar_lote_desde_bronze(id_lote, momento_utc): ResultadoPersistenciaBronze
+}
+
+class TransformadorBronzeSilver <<final>> {
+  - _config: ConfiguracaoMedallion
+  - _cliente_s3: ClienteObjectStorageProtocolo
+  - _avaliador: AvaliadorQualidadeExpectativas
+  + transformar_registros_bronze(id_lote, registros): ResultadoTransformacaoSilver
+}
+
+class TransformadorSilverGold <<final>> {
+  - _config: ConfiguracaoMedallion
+  - _cliente_s3: ClienteObjectStorageProtocolo
+  + processar_camada_gold(resultados_silver): ResultadoTransformacaoGold
+}
+
+class ExecutorDbtAnalitico <<final>> {
+  - _config: ConfiguracaoSql
+  + executar_pipeline_dbt_completo(noticias_silver, resultado_gold): RelatorioExecucaoDbt
+}
+
+class CatalogadorAtivosOpenMetadata <<final>> {
+  + sincronizar_catalogo_e_linhagem(): RelatorioSincronizacaoCatalogo
+  + verificar_caminho_linhagem(origem: str, destino: str): bool
+}
+
+class AvaliadorGovernancaQualidadeLgpd <<final>> {
+  + medir_dimensoes_qualidade(noticias_silver, quarentena): MetricasQualidadeGovernanca
+  + auditar_conformidade_lgpd(registros): RelatorioConformidadeLgpd
+}
+
+class GerenciadorDashboardsSuperset <<final>> {
+  + validar_e_construir_dashboards(resultados_marts): RelatorioDashboardsSuperset
+}
+
+class AvaliadorAlertasOperacionais <<final>> {
+  + avaliar_todos_alertas(estado: EstadoTelemetriaOperacional): tuple[ResultadoAlertaOperacional, ...]
+}
+
+class TransporteHttpRequests <<final>>
+class RepositorioOperacionalSql <<final>>
+class RepositorioOperacionalPostgres <<final>>
+class ClienteObjectStorageMemoriaS3 <<final>>
+class ClienteObjectStorageBoto3S3 <<final>>
+
+TransporteHttpRequests ..|> TransporteHttpProtocolo
+RepositorioOperacionalSql ..|> RepositorioOperacionalProtocolo
+RepositorioOperacionalPostgres ..|> RepositorioOperacionalProtocolo
+ClienteObjectStorageMemoriaS3 ..|> ClienteObjectStorageProtocolo
+ClienteObjectStorageBoto3S3 ..|> ClienteObjectStorageProtocolo
+
+OrquestradorIngestaoRss o-- ColetorFeedRss
+OrquestradorIngestaoRss o-- PoliticaRetentativa
+OrquestradorIngestaoRss --> RepositorioOperacionalProtocolo
+ColetorFeedRss --> TransporteHttpProtocolo
+ServicoCamadaBronze --> ClienteObjectStorageProtocolo
+TransformadorBronzeSilver --> ClienteObjectStorageProtocolo
+TransformadorSilverGold --> ClienteObjectStorageProtocolo
+ExecutorDbtAnalitico ..> TransformadorSilverGold : consome Gold
+GerenciadorDashboardsSuperset ..> ExecutorDbtAnalitico : consome Marts
+@enduml

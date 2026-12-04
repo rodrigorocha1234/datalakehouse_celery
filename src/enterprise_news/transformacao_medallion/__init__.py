@@ -1,17 +1,15 @@
-"""Subpacote de transformação Medallion (PySpark Bronze -> Silver -> Gold e Great Expectations)."""
+"""Pacote de transformações Medallion Bronze → Silver → Gold e qualidade de dados."""
 
 from enterprise_news.transformacao_medallion.qualidade_expectativas import (
+    AvaliadorQualidadeExpectativas,
     RelatorioQualidadeLote,
-    ResultadoExpectativaQualidade,
-    ValidadorQualidadeExpectativas,
+    ResultadoExpectativa,
 )
 from enterprise_news.transformacao_medallion.schemas_medallion import (
-    ContratoSchemaMedallion,
     DimensaoCategoria,
     DimensaoData,
     DimensaoFonte,
     DimensaoIdioma,
-    EspecificacaoColunaSpark,
     FatoExecucaoFeed,
     FatoNoticia,
     FatoQualidadeDados,
@@ -20,7 +18,7 @@ from enterprise_news.transformacao_medallion.schemas_medallion import (
     MartFrescorIngestao,
     MartQualidadeDados,
     MartVolumeDiario,
-    RegistroNoticiaSilver,
+    NoticiaSilver,
     RegistroQuarentenaSilver,
 )
 from enterprise_news.transformacao_medallion.transformador_gold import (
@@ -34,13 +32,14 @@ from enterprise_news.transformacao_medallion.transformador_silver import (
     normalizar_url_canonica,
 )
 
-__all__ = [
-    "ContratoSchemaMedallion",
+RegistroNoticiaSilver = NoticiaSilver
+
+__all__: list[str] = [
+    "AvaliadorQualidadeExpectativas",
     "DimensaoCategoria",
     "DimensaoData",
     "DimensaoFonte",
     "DimensaoIdioma",
-    "EspecificacaoColunaSpark",
     "FatoExecucaoFeed",
     "FatoNoticia",
     "FatoQualidadeDados",
@@ -49,16 +48,15 @@ __all__ = [
     "MartFrescorIngestao",
     "MartQualidadeDados",
     "MartVolumeDiario",
+    "NoticiaSilver",
     "RegistroNoticiaSilver",
     "RegistroQuarentenaSilver",
     "RelatorioQualidadeLote",
-    "ResultadoExpectativaQualidade",
+    "ResultadoExpectativa",
     "ResultadoTransformacaoGold",
     "ResultadoTransformacaoSilver",
     "TransformadorBronzeSilver",
     "TransformadorSilverGold",
-    "ValidadorQualidadeExpectativas",
     "limpar_texto_editorial",
     "normalizar_url_canonica",
 ]
-

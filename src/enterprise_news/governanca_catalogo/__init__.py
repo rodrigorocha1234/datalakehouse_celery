@@ -1,24 +1,23 @@
-"""Subpacote de governança, catálogo OpenMetadata, linhagem, dimensões de qualidade e LGPD."""
+"""Pacote de governança OpenMetadata, linhagem, qualidade de dados e conformidade LGPD."""
 
 from enterprise_news.governanca_catalogo.catalogo_openmetadata import (
-    ArestaLinhagemOpenMetadata,
-    AtivoCatalogadoOpenMetadata,
+    ArestaLinhagem,
+    AtivoCatalogado,
     CatalogadorAtivosOpenMetadata,
-    RelatorioCatalogoOpenMetadata,
+    RelatorioSincronizacaoCatalogo,
 )
 from enterprise_news.governanca_catalogo.qualidade_lgpd import (
     AvaliadorGovernancaQualidadeLgpd,
-    MetricasDimensoesQualidade,
-    RelatorioAuditoriaLgpd,
+    MetricasQualidadeGovernanca,
+    RelatorioConformidadeLgpd,
 )
 
-__all__ = [
-    "ArestaLinhagemOpenMetadata",
-    "AtivoCatalogadoOpenMetadata",
+__all__: list[str] = [
+    "ArestaLinhagem",
+    "AtivoCatalogado",
     "AvaliadorGovernancaQualidadeLgpd",
     "CatalogadorAtivosOpenMetadata",
-    "MetricasDimensoesQualidade",
-    "RelatorioAuditoriaLgpd",
-    "RelatorioCatalogoOpenMetadata",
+    "MetricasQualidadeGovernanca",
+    "RelatorioConformidadeLgpd",
+    "RelatorioSincronizacaoCatalogo",
 ]
-

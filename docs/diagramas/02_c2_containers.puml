@@ -1,0 +1,43 @@
+@startuml 02_c2_containers
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Enterprise News Lakehouse — C4 Nível 2 (Containers e Fluxo de Dados)
+
+cloud "Feeds RSS G1\n(HTTPS)" as G1 #FEF3C7
+
+package "Orquestração e Ingestão (enl_fundacao + enl_ingestao)" #EFF6FF {
+  component "enl_celery_beat\nAgendamento por Feed" as Beat
+  queue "enl_rabbitmq\nvhost: enl_vhost\nfilas: enl.*" as RMQ
+  component "enl_celery_worker_rss\nColeta, Retries, Lock & DLQ" as Worker
+  database "enl_postgres\nDB: enl_operacional\nCheckpoints & Estado" as PG
+}
+
+package "Lakehouse Medallion e SQL (enl_fundacao + enl_sql)" #ECFDF5 {
+  storage "enl_storage (RustFS S3)\nenl-bronze | enl-silver\nenl-gold | enl-quarentena" as S3
+  component "PySpark / Medallion\nBronze → Silver → Gold\n+ Great Expectations" as Spark
+  component "enl_trino + dbt Core\n10 Modelos & 5 Data Marts" as Trino
+}
+
+package "Governança, BI e Observabilidade (enl_governanca + enl_analytics)" #FDF4FF {
+  component "enl_openmetadata\nCatálogo, Glossário & Lineage" as OM
+  component "enl_superset\n5 Dashboards Analíticos" as Superset
+  component "enl_loki + Prometheus\nLogs Sanitizados & Alertas" as Obs
+}
+
+G1 --> Worker : HTTPS GET (ETag/304)
+Beat --> RMQ : Agenda por feed (enl_beat_rss_*)
+RMQ --> Worker : Fila enl.rss.ingestion / DLQ enl.ops.dlq
+Worker --> PG : Locks, Checkpoints, Deduplicação
+Worker --> S3 : Payload Bruto + Itens (enl-bronze / enl-quarentena)
+S3 --> Spark : Leitura Bronze
+Spark --> S3 : Escrita Parquet (enl-silver / enl-gold)
+S3 --> Trino : Catálogos enl_silver & enl_gold
+Trino --> Superset : SQL sobre 5 Data Marts
+Trino --> OM : Metadados & Linhagem
+PG --> OM : Tabelas Operacionais
+Worker --> Obs : Logs JSON & Métricas enl_lakehouse_*
+@enduml

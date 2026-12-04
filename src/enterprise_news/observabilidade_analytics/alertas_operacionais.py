@@ -1,7 +1,6 @@
-"""Motor de avaliação dos 5 alertas operacionais obrigatórios do Lakehouse."""
+"""Avaliador dos 5 alertas operacionais obrigatórios do Enterprise News Lakehouse."""
 
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import final
 
 from enterprise_news.gestao_configuracao.configuracao_observabilidade import (
@@ -9,18 +8,10 @@ from enterprise_news.gestao_configuracao.configuracao_observabilidade import (
 )
 
 
-class SeveridadeAlerta(StrEnum):
-    """Níveis de severidade para alertas operacionais."""
-
-    CRITICO = "CRITICO"
-    ALTO = "ALTO"
-    AVISO = "AVISO"
-
-
 @final
 @dataclass(frozen=True)
 class EstadoTelemetriaOperacional:
-    """Instantâneo das métricas operacionais do cluster para avaliação de alertas."""
+    """Instantâneo operacional do Lakehouse usado para avaliação de alertas."""
 
     workers_celery_ativos: int
     mensagens_represadas_fila: int
@@ -31,97 +22,95 @@ class EstadoTelemetriaOperacional:
 
 @final
 @dataclass(frozen=True)
-class AlertaOperacionalDisparado:
-    """Representa um alerta operacional acionado ou avaliado."""
+class ResultadoAlertaOperacional:
+    """Resultado individual da avaliação de uma regra de alerta."""
 
-    codigo_alerta: str
-    nome_regra: str
-    severidade: SeveridadeAlerta
+    nome_alerta: str
+    severidade: str
     disparado: bool
-    valor_observado: float
-    limiar_configurado: float
-    mensagem_diagnostico: str
+    valor_atual: float
+    limiar: float
+    mensagem: str
 
 
 @final
 class AvaliadorAlertasOperacionais:
-    """Avalia as 5 condições obrigatórias de alerta do Enterprise News Lakehouse."""
+    """Avalia os 5 alertas críticos: workers, fila, feeds, atraso Gold e qualidade."""
 
-    def __init__(self, configuracao_obs: ConfiguracaoObservabilidade) -> None:
-        self._limiares = configuracao_obs.limiares_alerta
+    def __init__(self, configuracao_observabilidade: ConfiguracaoObservabilidade) -> None:
+        self._config = configuracao_observabilidade
 
     def avaliar_todos_alertas(
         self,
         estado: EstadoTelemetriaOperacional,
-    ) -> tuple[AlertaOperacionalDisparado, ...]:
-        """Avalia os 5 alertas: workers, fila represada, feeds falhos, atraso Gold e qualidade."""
-        lim = self._limiares
-
-        alerta_workers = AlertaOperacionalDisparado(
-            codigo_alerta="ENL_ALERT_01_WORKERS_INDISPONIVEIS",
-            nome_regra="Workers Celery Indisponíveis",
-            severidade=SeveridadeAlerta.CRITICO,
-            disparado=estado.workers_celery_ativos < lim.minimo_workers_ativos,
-            valor_observado=float(estado.workers_celery_ativos),
-            limiar_configurado=float(lim.minimo_workers_ativos),
-            mensagem_diagnostico=(
-                f"Workers ativos ({estado.workers_celery_ativos}) abaixo do mínimo "
-                f"({lim.minimo_workers_ativos})."
+    ) -> tuple[ResultadoAlertaOperacional, ...]:
+        """Avalia todas as 5 regras de alerta configuradas em YAML."""
+        alerta_workers = ResultadoAlertaOperacional(
+            nome_alerta="workers_indisponiveis",
+            severidade="CRITICO",
+            disparado=(estado.workers_celery_ativos < self._config.minimo_workers_ativos),
+            valor_atual=float(estado.workers_celery_ativos),
+            limiar=float(self._config.minimo_workers_ativos),
+            mensagem=(
+                f"Workers Celery ativos: {estado.workers_celery_ativos} "
+                f"(mínimo exigido: {self._config.minimo_workers_ativos})."
             ),
         )
-
-        alerta_fila = AlertaOperacionalDisparado(
-            codigo_alerta="ENL_ALERT_02_FILA_REPRESADA",
-            nome_regra="Fila RabbitMQ enl.* Represada",
-            severidade=SeveridadeAlerta.ALTO,
-            disparado=estado.mensagens_represadas_fila
-            > lim.maximo_mensagens_fila_represada,
-            valor_observado=float(estado.mensagens_represadas_fila),
-            limiar_configurado=float(lim.maximo_mensagens_fila_represada),
-            mensagem_diagnostico=(
-                f"Fila com {estado.mensagens_represadas_fila} mensagens represadas "
-                f"(limite: {lim.maximo_mensagens_fila_represada})."
+        alerta_fila = ResultadoAlertaOperacional(
+            nome_alerta="fila_represada",
+            severidade="ALTO",
+            disparado=(
+                estado.mensagens_represadas_fila
+                > self._config.maximo_mensagens_fila_represada
+            ),
+            valor_atual=float(estado.mensagens_represadas_fila),
+            limiar=float(self._config.maximo_mensagens_fila_represada),
+            mensagem=(
+                f"Mensagens represadas em fila: {estado.mensagens_represadas_fila} "
+                f"(máximo: {self._config.maximo_mensagens_fila_represada})."
             ),
         )
-
-        alerta_feeds = AlertaOperacionalDisparado(
-            codigo_alerta="ENL_ALERT_03_FEEDS_FALHOS",
-            nome_regra="Feeds RSS com Falhas Excessivas",
-            severidade=SeveridadeAlerta.ALTO,
-            disparado=estado.feeds_com_falha_consecutiva > lim.maximo_feeds_falhos,
-            valor_observado=float(estado.feeds_com_falha_consecutiva),
-            limiar_configurado=float(lim.maximo_feeds_falhos),
-            mensagem_diagnostico=(
-                f"Detectados {estado.feeds_com_falha_consecutiva} feeds falhos "
-                f"(limite: {lim.maximo_feeds_falhos})."
+        alerta_feeds = ResultadoAlertaOperacional(
+            nome_alerta="feeds_falhos",
+            severidade="ALTO",
+            disparado=(
+                estado.feeds_com_falha_consecutiva > self._config.maximo_feeds_falhos
+            ),
+            valor_atual=float(estado.feeds_com_falha_consecutiva),
+            limiar=float(self._config.maximo_feeds_falhos),
+            mensagem=(
+                f"Feeds com falha consecutiva: {estado.feeds_com_falha_consecutiva} "
+                f"(máximo: {self._config.maximo_feeds_falhos})."
             ),
         )
-
-        alerta_gold = AlertaOperacionalDisparado(
-            codigo_alerta="ENL_ALERT_04_ATRASO_GOLD",
-            nome_regra="Atraso de Atualização da Camada Gold",
-            severidade=SeveridadeAlerta.AVISO,
-            disparado=estado.atraso_atualizacao_gold_segundos
-            > lim.atraso_maximo_gold_segundos,
-            valor_observado=estado.atraso_atualizacao_gold_segundos,
-            limiar_configurado=lim.atraso_maximo_gold_segundos,
-            mensagem_diagnostico=(
-                f"Camada Gold com atraso de {estado.atraso_atualizacao_gold_segundos}s "
-                f"(máximo: {lim.atraso_maximo_gold_segundos}s)."
+        alerta_gold = ResultadoAlertaOperacional(
+            nome_alerta="atraso_camada_gold",
+            severidade="ALTO",
+            disparado=(
+                estado.atraso_atualizacao_gold_segundos
+                > self._config.atraso_maximo_gold_segundos
+            ),
+            valor_atual=estado.atraso_atualizacao_gold_segundos,
+            limiar=self._config.atraso_maximo_gold_segundos,
+            mensagem=(
+                f"Atraso de atualização Gold: "
+                f"{estado.atraso_atualizacao_gold_segundos:.1f}s "
+                f"(máximo: {self._config.atraso_maximo_gold_segundos:.1f}s)."
             ),
         )
-
-        alerta_qualidade = AlertaOperacionalDisparado(
-            codigo_alerta="ENL_ALERT_05_QUALIDADE_DEGRADADA",
-            nome_regra="Testes de Qualidade Degradados",
-            severidade=SeveridadeAlerta.CRITICO,
-            disparado=estado.taxa_aprovacao_qualidade
-            < lim.taxa_minima_qualidade_alerta,
-            valor_observado=estado.taxa_aprovacao_qualidade,
-            limiar_configurado=lim.taxa_minima_qualidade_alerta,
-            mensagem_diagnostico=(
-                f"Taxa de qualidade ({estado.taxa_aprovacao_qualidade:.2%}) inferior ao "
-                f"limiar ({lim.taxa_minima_qualidade_alerta:.2%})."
+        alerta_qualidade = ResultadoAlertaOperacional(
+            nome_alerta="qualidade_dados_degradada",
+            severidade="CRITICO",
+            disparado=(
+                estado.taxa_aprovacao_qualidade
+                < self._config.taxa_minima_qualidade_alerta
+            ),
+            valor_atual=estado.taxa_aprovacao_qualidade,
+            limiar=self._config.taxa_minima_qualidade_alerta,
+            mensagem=(
+                f"Taxa de aprovação de qualidade: "
+                f"{estado.taxa_aprovacao_qualidade:.2%} "
+                f"(mínimo: {self._config.taxa_minima_qualidade_alerta:.2%})."
             ),
         )
 
@@ -132,4 +121,3 @@ class AvaliadorAlertasOperacionais:
             alerta_gold,
             alerta_qualidade,
         )
-

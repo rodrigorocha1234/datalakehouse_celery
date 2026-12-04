@@ -1,0 +1,58 @@
+@startuml 05_linhagem_medallion_gold
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Linhagem de Dados Ponta a Ponta (OpenMetadata) e Modelo Medallion
+
+rectangle "Origem" #FEF3C7 {
+  [rss.g1_feeds] as RSS
+}
+
+rectangle "Operacional & Bronze" #FFEDD5 {
+  [postgres.enl_operacional\nenl_controle_feeds / enl_bronze_lotes] as PG
+  [s3.enl_bronze.payload_bruto] as BRZ
+  [s3.enl_quarentena.registros_isolados] as QUAR
+}
+
+rectangle "Silver (Parquet)" #E0F2FE {
+  [trino.enl_silver.noticias_limpas\nsilver_noticias_limpas] as SLV
+}
+
+rectangle "Gold — Dimensões & Fatos" #DCFCE7 {
+  [dim_source / dim_date\ndim_category / dim_language] as DIMS
+  [fact_news\nfact_feed_execution\nfact_data_quality] as FACTS
+}
+
+rectangle "Gold — 5 Data Marts (dbt + Trino)" #D1FAE5 {
+  [mart_volume_diario] as M1
+  [mart_desempenho_fontes] as M2
+  [mart_distribuicao_categorias] as M3
+  [mart_frescor_ingestao] as M4
+  [mart_qualidade_dados] as M5
+}
+
+rectangle "Consumo BI" #FCE7F3 {
+  [superset.dashboards_analiticos\nNews Overview | RSS Monitoring\nData Quality | Lakehouse Ops | News Analytics] as SUP
+}
+
+RSS --> PG
+RSS --> BRZ
+BRZ --> PG
+BRZ --> QUAR
+BRZ --> SLV
+SLV --> DIMS
+SLV --> FACTS
+FACTS --> M1
+FACTS --> M2
+FACTS --> M3
+FACTS --> M4
+FACTS --> M5
+M1 --> SUP
+M2 --> SUP
+M3 --> SUP
+M4 --> SUP
+M5 --> SUP
+@enduml

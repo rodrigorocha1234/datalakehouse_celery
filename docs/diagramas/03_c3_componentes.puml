@@ -1,0 +1,94 @@
+@startuml 03_c3_componentes
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Enterprise News Lakehouse — C4 Nível 3 (Pacotes Python 3.11 em src/enterprise_news/)
+
+package "src/enterprise_news" {
+  package "nucleo_dominio" #FEE2E2 {
+    [excecoes_dominio.py]
+  }
+
+  package "gestao_configuracao" #E0E7FF {
+    [validadores_yaml.py]
+    [carregador_yaml.py]
+    [configuracao_fundacao.py]
+    [configuracao_rss.py]
+    [configuracao_bronze.py]
+    [configuracao_medallion.py]
+    [configuracao_sql.py]
+    [configuracao_governanca.py]
+    [configuracao_observabilidade.py]
+    [inspetor_compose.py]
+  }
+
+  package "ingestao_rss" #FEF3C7 {
+    [transporte_http.py]
+    [limitador_taxa.py]
+    [analisador_xml.py]
+    [coletor_feed.py]
+  }
+
+  package "execucao_celery" #DBEAFE {
+    [politica_retentativa.py]
+    [orquestrador_ingestao.py]
+    [aplicacao_celery.py]
+  }
+
+  package "persistencia_operacional" #E0F2FE {
+    [modelos_operacionais.py]
+    [repositorio_memoria.py]
+    [repositorio_sql.py]
+    [repositorio_postgres.py]
+  }
+
+  package "armazenamento_bronze" #FFEDD5 {
+    [cliente_s3.py]
+    [checkpoints_bronze.py]
+    [servico_bronze.py]
+  }
+
+  package "transformacao_medallion" #DCFCE7 {
+    [schemas_medallion.py]
+    [qualidade_expectativas.py]
+    [transformador_silver.py]
+    [transformador_gold.py]
+  }
+
+  package "camada_sql" #D1FAE5 {
+    [catalogos_trino.py]
+    [executor_dbt.py]
+  }
+
+  package "governanca_catalogo" #F3E8FF {
+    [catalogo_openmetadata.py]
+    [qualidade_lgpd.py]
+  }
+
+  package "observabilidade_analytics" #FCE7F3 {
+    [dashboards_superset.py]
+    [telemetria_lakehouse.py]
+    [alertas_operacionais.py]
+  }
+
+  package "validacao_escala" #F1F5F9 {
+    [simulador_escala.py]
+    [validador_ponta.py]
+  }
+}
+
+gestao_configuracao --> nucleo_dominio
+ingestao_rss --> gestao_configuracao
+execucao_celery --> ingestao_rss
+execucao_celery --> persistencia_operacional
+armazenamento_bronze --> ingestao_rss
+transformacao_medallion --> armazenamento_bronze
+camada_sql --> transformacao_medallion
+governanca_catalogo --> transformacao_medallion
+observabilidade_analytics --> camada_sql
+validacao_escala --> observabilidade_analytics
+validacao_escala --> governanca_catalogo
+@enduml

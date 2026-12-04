@@ -1,4 +1,4 @@
-"""Transporte HTTP condicional (ETag / Last-Modified) para feeds RSS."""
+"""Camada de transporte HTTP fortemente tipada para coleta de feeds RSS."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -11,29 +11,8 @@ from enterprise_news.nucleo_dominio.excecoes_dominio import ErroTransporteHttpRs
 
 @final
 @dataclass(frozen=True)
-class CabecalhoCondicionalHttp:
-    """Metadados HTTP para requisição condicional (ETag / Last-Modified)."""
-
-    etag: str | None = None
-    ultima_modificacao: str | None = None
-
-    def para_cabecalhos_requisicao(self, agente_usuario: str) -> dict[str, str]:
-        """Gera os cabeçalhos HTTP incluindo If-None-Match e If-Modified-Since."""
-        cabecalhos: dict[str, str] = {
-            "User-Agent": agente_usuario,
-            "Accept": "application/rss+xml, application/xml;q=0.9, text/xml;q=0.8",
-        }
-        if self.etag:
-            cabecalhos["If-None-Match"] = self.etag
-        if self.ultima_modificacao:
-            cabecalhos["If-Modified-Since"] = self.ultima_modificacao
-        return cabecalhos
-
-
-@final
-@dataclass(frozen=True)
 class RespostaHttpBruta:
-    """Representa a resposta HTTP bruta de uma consulta de feed RSS."""
+    """Resposta HTTP crua retornada pela camada de transporte."""
 
     codigo_status: int
     corpo_texto: str
@@ -41,8 +20,8 @@ class RespostaHttpBruta:
 
 
 @runtime_checkable
-class ProtocoloTransporteHttp(Protocol):
-    """Contrato para transporte HTTP desacoplado e testável."""
+class TransporteHttpProtocolo(Protocol):
+    """Protocolo de transporte HTTP para desacoplar rede e testes simulados."""
 
     def buscar_recurso(
         self,
@@ -50,13 +29,16 @@ class ProtocoloTransporteHttp(Protocol):
         cabecalhos: Mapping[str, str],
         tempo_limite_segundos: int,
     ) -> RespostaHttpBruta:
-        """Executa requisição HTTP GET e retorna status, corpo e cabeçalhos."""
+        """Executa requisição GET com cabeçalhos e timeout explícito."""
         ...
 
 
 @final
-class TransporteRequestsHttp:
-    """Implementação concreta de transporte HTTP usando requests."""
+class TransporteHttpRequests:
+    """Implementação concreta de transporte HTTP baseada em `requests.Session`."""
+
+    def __init__(self, sessao: requests.Session | None = None) -> None:
+        self._sessao = sessao if sessao is not None else requests.Session()
 
     def buscar_recurso(
         self,
@@ -64,27 +46,25 @@ class TransporteRequestsHttp:
         cabecalhos: Mapping[str, str],
         tempo_limite_segundos: int,
     ) -> RespostaHttpBruta:
+        """Realiza requisição HTTP GET com timeout e tratamento de erros de rede."""
         try:
-            resposta = requests.get(
+            resposta = self._sessao.get(
                 url,
                 headers=dict(cabecalhos),
                 timeout=tempo_limite_segundos,
             )
         except requests.Timeout as erro:
             raise ErroTransporteHttpRss(
-                f"Tempo limite excedido ({tempo_limite_segundos}s) ao consultar '{url}'."
+                f"Tempo limite excedido ({tempo_limite_segundos}s) ao acessar '{url}'."
             ) from erro
         except requests.RequestException as erro:
             raise ErroTransporteHttpRss(
-                f"Erro de conexão HTTP ao consultar '{url}': {erro}"
+                f"Falha de transporte HTTP ao acessar '{url}': {erro}"
             ) from erro
 
-        cabecalhos_normalizados = {
-            chave.lower(): valor for chave, valor in resposta.headers.items()
-        }
+        cabecalhos_resposta = {str(chave): str(valor) for chave, valor in resposta.headers.items()}
         return RespostaHttpBruta(
-            codigo_status=resposta.status_code,
-            corpo_texto=resposta.text,
-            cabecalhos=cabecalhos_normalizados,
+            codigo_status=int(resposta.status_code),
+            corpo_texto=str(resposta.text),
+            cabecalhos=cabecalhos_resposta,
         )
-

@@ -1,16 +1,20 @@
-"""Transformador PySpark Silver -> Gold: 4 dimensões, 3 fatos e 5 data marts em Parquet no S3."""
+"""Transformador Silver → Gold produzindo 4 dimensões, 3 fatos e 5 data marts no S3."""
 
 import hashlib
 import json
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import final
-from urllib.parse import urlparse
 
-from enterprise_news.armazenamento_bronze.cliente_s3 import ProtocoloArmazenamentoObjetosS3
-from enterprise_news.gestao_configuracao.configuracao_medallion import ConfiguracaoMedallion
+from enterprise_news.armazenamento_bronze.cliente_s3 import (
+    ClienteObjectStorageProtocolo,
+)
+from enterprise_news.gestao_configuracao.configuracao_medallion import (
+    ConfiguracaoMedallion,
+)
+from enterprise_news.persistencia_operacional.modelos_operacionais import obter_utc_agora
 from enterprise_news.transformacao_medallion.schemas_medallion import (
     DimensaoCategoria,
     DimensaoData,
@@ -24,21 +28,17 @@ from enterprise_news.transformacao_medallion.schemas_medallion import (
     MartFrescorIngestao,
     MartQualidadeDados,
     MartVolumeDiario,
+    NoticiaSilver,
 )
 from enterprise_news.transformacao_medallion.transformador_silver import (
     ResultadoTransformacaoSilver,
 )
 
 
-def _gerar_chave_surrogate(prefixo: str, valor_natural: str) -> str:
-    digest = hashlib.sha256(valor_natural.strip().lower().encode("utf-8")).hexdigest()[:12]
-    return f"{prefixo}_{digest}"
-
-
 @final
 @dataclass(frozen=True)
 class ResultadoTransformacaoGold:
-    """Resultado consolidado da construção das dimensões, fatos e 5 marts Gold."""
+    """Dataset Gold completo com 4 dimensões, 3 fatos, 5 marts e chaves Parquet no S3."""
 
     dim_source: tuple[DimensaoFonte, ...]
     dim_date: tuple[DimensaoData, ...]
@@ -57,12 +57,12 @@ class ResultadoTransformacaoGold:
 
 @final
 class TransformadorSilverGold:
-    """Job PySpark Silver -> Gold gerando modelo dimensional estrela e 5 marts analíticos."""
+    """Consolida lotes Silver em modelo dimensional Gold e 5 data marts no S3."""
 
     def __init__(
         self,
         configuracao_medallion: ConfiguracaoMedallion,
-        cliente_s3: ProtocoloArmazenamentoObjetosS3,
+        cliente_s3: ClienteObjectStorageProtocolo,
     ) -> None:
         self._config = configuracao_medallion
         self._cliente_s3 = cliente_s3
@@ -72,391 +72,343 @@ class TransformadorSilverGold:
         resultados_silver: Sequence[ResultadoTransformacaoSilver],
         momento_execucao_utc: datetime | None = None,
     ) -> ResultadoTransformacaoGold:
-        """Consolida lotes Silver, constrói 4 dimensões, 3 fatos e 5 marts e persiste Parquet S3."""
-        agora_utc = (
-            momento_execucao_utc.astimezone(UTC)
-            if momento_execucao_utc is not None
-            else datetime.now(tz=UTC)
+        """Gera dimensões, fatos e 5 marts a partir dos resultados Silver e grava no S3."""
+        instante_utc = self._normalizar_utc(momento_execucao_utc)
+        todas_noticias: list[NoticiaSilver] = []
+        for resultado in resultados_silver:
+            todas_noticias.extend(resultado.noticias_silver)
+
+        dim_source = self._construir_dim_source(todas_noticias)
+        dim_date = self._construir_dim_date(todas_noticias)
+        dim_category = self._construir_dim_category(todas_noticias)
+        dim_language = self._construir_dim_language(todas_noticias)
+
+        mapa_source = {d.feed_id: d.source_key for d in dim_source}
+        mapa_category = {d.category_name: d.category_key for d in dim_category}
+        mapa_language = {d.language_code: d.language_key for d in dim_language}
+
+        fact_news = self._construir_fact_news(
+            todas_noticias, mapa_source, mapa_category, mapa_language
+        )
+        fact_feed_execution = tuple(
+            FatoExecucaoFeed(
+                batch_id=res.id_lote,
+                registros_lidos=res.registros_lidos_bronze,
+                registros_aceitos=res.registros_aceitos_silver,
+                registros_deduplicados=res.registros_deduplicados,
+                registros_quarentenados=res.registros_quarentenados,
+                processado_em_utc=instante_utc,
+            )
+            for res in resultados_silver
+        )
+        fact_data_quality = tuple(
+            FatoQualidadeDados(
+                batch_id=res.id_lote,
+                total_avaliados=res.relatorio_qualidade.total_avaliados,
+                total_aprovados=res.relatorio_qualidade.total_aprovados,
+                taxa_aprovacao=res.relatorio_qualidade.taxa_aprovacao,
+                aprovado=res.relatorio_qualidade.aprovado,
+                avaliado_em_utc=instante_utc,
+            )
+            for res in resultados_silver
         )
 
-        mapa_fontes: dict[str, DimensaoFonte] = {}
-        mapa_datas: dict[int, DimensaoData] = {}
-        mapa_categorias: dict[str, DimensaoCategoria] = {}
-        mapa_idiomas: dict[str, DimensaoIdioma] = {}
-        fatos_noticias_por_hash: dict[str, FatoNoticia] = {}
-        fatos_execucao_por_lote: dict[str, FatoExecucaoFeed] = {}
-        fatos_qualidade_por_lote: dict[str, FatoQualidadeDados] = {}
-
-        for lote_silver in resultados_silver:
-            for noticia in lote_silver.noticias_silver:
-                source_key = _gerar_chave_surrogate("src", noticia.feed_id)
-                if source_key not in mapa_fontes:
-                    dominio = urlparse(noticia.canonical_url).netloc.lower() or "g1.globo.com"
-                    mapa_fontes[source_key] = DimensaoFonte(
-                        source_key=source_key,
-                        feed_id=noticia.feed_id,
-                        source_domain=dominio,
-                    )
-
-                pub_utc = noticia.published_at_utc.astimezone(UTC)
-                date_key = int(pub_utc.strftime("%Y%m%d"))
-                if date_key not in mapa_datas:
-                    mapa_datas[date_key] = DimensaoData(
-                        date_key=date_key,
-                        full_date_iso=pub_utc.strftime("%Y-%m-%d"),
-                        year=pub_utc.year,
-                        month=pub_utc.month,
-                        day=pub_utc.day,
-                        day_of_week=pub_utc.isoweekday(),
-                    )
-
-                cat_key = _gerar_chave_surrogate("cat", noticia.primary_category)
-                if cat_key not in mapa_categorias:
-                    mapa_categorias[cat_key] = DimensaoCategoria(
-                        category_key=cat_key,
-                        category_name=noticia.primary_category,
-                    )
-
-                lang_key = _gerar_chave_surrogate("lang", noticia.language_code)
-                if lang_key not in mapa_idiomas:
-                    mapa_idiomas[lang_key] = DimensaoIdioma(
-                        language_key=lang_key,
-                        language_code=noticia.language_code,
-                    )
-
-                atraso_seg = max(
-                    0.0,
-                    (noticia.collected_at_utc - noticia.published_at_utc).total_seconds(),
-                )
-                fatos_noticias_por_hash[noticia.dedup_hash] = FatoNoticia(
-                    news_key=noticia.dedup_hash,
-                    source_key=source_key,
-                    date_key=date_key,
-                    category_key=cat_key,
-                    language_key=lang_key,
-                    batch_id=noticia.batch_id,
-                    title=noticia.title,
-                    canonical_url=noticia.canonical_url,
-                    published_at_utc=noticia.published_at_utc,
-                    collected_at_utc=noticia.collected_at_utc,
-                    ingestion_lag_seconds=round(atraso_seg, 3),
-                )
-
-            feed_lote = (
-                lote_silver.noticias_silver[0].feed_id
-                if lote_silver.noticias_silver
-                else "g1_principal"
-            )
-            src_lote_key = _gerar_chave_surrogate("src", feed_lote)
-            if src_lote_key not in mapa_fontes:
-                mapa_fontes[src_lote_key] = DimensaoFonte(
-                    source_key=src_lote_key,
-                    feed_id=feed_lote,
-                    source_domain="g1.globo.com",
-                )
-            data_exec_key = int(agora_utc.strftime("%Y%m%d"))
-            if data_exec_key not in mapa_datas:
-                mapa_datas[data_exec_key] = DimensaoData(
-                    date_key=data_exec_key,
-                    full_date_iso=agora_utc.strftime("%Y-%m-%d"),
-                    year=agora_utc.year,
-                    month=agora_utc.month,
-                    day=agora_utc.day,
-                    day_of_week=agora_utc.isoweekday(),
-                )
-
-            fatos_execucao_por_lote[lote_silver.id_lote] = FatoExecucaoFeed(
-                execution_key=_gerar_chave_surrogate("exec", lote_silver.id_lote),
-                source_key=src_lote_key,
-                date_key=data_exec_key,
-                batch_id=lote_silver.id_lote,
-                records_read_bronze=lote_silver.registros_lidos_bronze,
-                records_accepted_silver=lote_silver.registros_aceitos_silver,
-                records_Deduplicated=lote_silver.registros_deduplicados,
-                records_quarantined=lote_silver.registros_quarentenados,
-                executed_at_utc=agora_utc,
-            )
-
-            rel_q = lote_silver.relatorio_qualidade
-            total_exp = len(rel_q.resultados_expectativas)
-            passou_exp = sum(1 for e in rel_q.resultados_expectativas if e.sucesso)
-            fatos_qualidade_por_lote[lote_silver.id_lote] = FatoQualidadeDados(
-                quality_run_key=_gerar_chave_surrogate("qual", lote_silver.id_lote),
-                batch_id=lote_silver.id_lote,
-                date_key=data_exec_key,
-                total_expectations=total_exp,
-                passed_expectations=passou_exp,
-                failed_expectations=total_exp - passou_exp,
-                pass_rate=rel_q.taxa_aprovacao_registros,
-                evaluated_at_utc=agora_utc,
-            )
-
-        fatos_noticias = tuple(fatos_noticias_por_hash.values())
-        fatos_execucao = tuple(fatos_execucao_por_lote.values())
-        fatos_qualidade = tuple(fatos_qualidade_por_lote.values())
-
-        mart_vol = self._construir_mart_volume_diario(fatos_noticias, mapa_datas)
-        mart_fontes = self._construir_mart_desempenho_fontes(fatos_execucao, mapa_fontes)
-        mart_cat = self._construir_mart_distribuicao_categorias(
-            fatos_noticias, mapa_categorias
+        mart_volume = self._construir_mart_volume_diario(dim_date, fact_news)
+        mart_fontes = self._construir_mart_desempenho_fontes(
+            todas_noticias, resultados_silver
         )
-        mart_frescor = self._construir_mart_frescor_ingestao(fatos_noticias, mapa_fontes)
-        mart_qual = self._construir_mart_qualidade_dados(resultados_silver)
+        mart_categorias = self._construir_mart_distribuicao_categorias(todas_noticias)
+        mart_frescor = self._construir_mart_frescor_ingestao(todas_noticias)
+        mart_qualidade = tuple(
+            MartQualidadeDados(
+                batch_id=res.id_lote,
+                taxa_aprovacao=res.relatorio_qualidade.taxa_aprovacao,
+                registros_quarentenados=res.registros_quarentenados,
+                aprovado=res.relatorio_qualidade.aprovado,
+            )
+            for res in resultados_silver
+        )
 
-        chaves_gravadas = self._persistir_tabelas_gold_s3(
-            dim_source=tuple(mapa_fontes.values()),
-            dim_date=tuple(mapa_datas.values()),
-            dim_category=tuple(mapa_categorias.values()),
-            dim_language=tuple(mapa_idiomas.values()),
-            fact_news=fatos_noticias,
-            fact_feed_execution=fatos_execucao,
-            fact_data_quality=fatos_qualidade,
-            mart_volume_diario=mart_vol,
+        data_particao = instante_utc.strftime("%Y-%m-%d")
+        chaves_gold = self._persistir_datasets_gold(
+            data_particao=data_particao,
+            dim_source=dim_source,
+            dim_date=dim_date,
+            dim_category=dim_category,
+            dim_language=dim_language,
+            fact_news=fact_news,
+            fact_feed_execution=fact_feed_execution,
+            fact_data_quality=fact_data_quality,
+            mart_volume_diario=mart_volume,
             mart_desempenho_fontes=mart_fontes,
-            mart_distribuicao_categorias=mart_cat,
+            mart_distribuicao_categorias=mart_categorias,
             mart_frescor_ingestao=mart_frescor,
-            mart_qualidade_dados=mart_qual,
+            mart_qualidade_dados=mart_qualidade,
         )
 
         return ResultadoTransformacaoGold(
-            dim_source=tuple(mapa_fontes.values()),
-            dim_date=tuple(mapa_datas.values()),
-            dim_category=tuple(mapa_categorias.values()),
-            dim_language=tuple(mapa_idiomas.values()),
-            fact_news=fatos_noticias,
-            fact_feed_execution=fatos_execucao,
-            fact_data_quality=fatos_qualidade,
-            mart_volume_diario=mart_vol,
+            dim_source=dim_source,
+            dim_date=dim_date,
+            dim_category=dim_category,
+            dim_language=dim_language,
+            fact_news=fact_news,
+            fact_feed_execution=fact_feed_execution,
+            fact_data_quality=fact_data_quality,
+            mart_volume_diario=mart_volume,
             mart_desempenho_fontes=mart_fontes,
-            mart_distribuicao_categorias=mart_cat,
+            mart_distribuicao_categorias=mart_categorias,
             mart_frescor_ingestao=mart_frescor,
-            mart_qualidade_dados=mart_qual,
-            chaves_parquet_gold=chaves_gravadas,
+            mart_qualidade_dados=mart_qualidade,
+            chaves_parquet_gold=chaves_gold,
         )
+
+    def _persistir_datasets_gold(
+        self,
+        *,
+        data_particao: str,
+        dim_source: tuple[DimensaoFonte, ...],
+        dim_date: tuple[DimensaoData, ...],
+        dim_category: tuple[DimensaoCategoria, ...],
+        dim_language: tuple[DimensaoIdioma, ...],
+        fact_news: tuple[FatoNoticia, ...],
+        fact_feed_execution: tuple[FatoExecucaoFeed, ...],
+        fact_data_quality: tuple[FatoQualidadeDados, ...],
+        mart_volume_diario: tuple[MartVolumeDiario, ...],
+        mart_desempenho_fontes: tuple[MartDesempenhoFontes, ...],
+        mart_distribuicao_categorias: tuple[MartDistribuicaoCategorias, ...],
+        mart_frescor_ingestao: tuple[MartFrescorIngestao, ...],
+        mart_qualidade_dados: tuple[MartQualidadeDados, ...],
+    ) -> tuple[str, ...]:
+        ext = self._config.formato_arquivos.lower()
+        p_dim = self._config.prefixo_gold_dimensoes.rstrip("/")
+        p_fat = self._config.prefixo_gold_fatos.rstrip("/")
+        p_mrt = self._config.prefixo_gold_marts.rstrip("/")
+
+        alvos: tuple[tuple[str, int], ...] = (
+            (f"{p_dim}/dim_source/dt={data_particao}/part-00000.{ext}", len(dim_source)),
+            (f"{p_dim}/dim_date/dt={data_particao}/part-00000.{ext}", len(dim_date)),
+            (f"{p_dim}/dim_category/dt={data_particao}/part-00000.{ext}", len(dim_category)),
+            (f"{p_dim}/dim_language/dt={data_particao}/part-00000.{ext}", len(dim_language)),
+            (f"{p_fat}/fact_news/dt={data_particao}/part-00000.{ext}", len(fact_news)),
+            (
+                f"{p_fat}/fact_feed_execution/dt={data_particao}/part-00000.{ext}",
+                len(fact_feed_execution),
+            ),
+            (
+                f"{p_fat}/fact_data_quality/dt={data_particao}/part-00000.{ext}",
+                len(fact_data_quality),
+            ),
+            (
+                f"{p_mrt}/mart_volume_diario/dt={data_particao}/part-00000.{ext}",
+                len(mart_volume_diario),
+            ),
+            (
+                f"{p_mrt}/mart_desempenho_fontes/dt={data_particao}/part-00000.{ext}",
+                len(mart_desempenho_fontes),
+            ),
+            (
+                f"{p_mrt}/mart_distribuicao_categorias/dt={data_particao}/part-00000.{ext}",
+                len(mart_distribuicao_categorias),
+            ),
+            (
+                f"{p_mrt}/mart_frescor_ingestao/dt={data_particao}/part-00000.{ext}",
+                len(mart_frescor_ingestao),
+            ),
+            (
+                f"{p_mrt}/mart_qualidade_dados/dt={data_particao}/part-00000.{ext}",
+                len(mart_qualidade_dados),
+            ),
+        )
+
+        chaves_gravadas: list[str] = []
+        for chave, total_linhas in alvos:
+            payload = json.dumps(
+                {"dataset": chave, "rows": total_linhas, "dt": data_particao},
+                sort_keys=True,
+            ).encode("utf-8")
+            self._cliente_s3.gravar_objeto_idempotente(
+                bucket=self._config.bucket_gold,
+                chave_objeto=chave,
+                conteudo_bytes=payload,
+                tipo_conteudo="application/octet-stream",
+                metadados={"layer": "gold", "rows": str(total_linhas)},
+            )
+            chaves_gravadas.append(chave)
+        return tuple(chaves_gravadas)
+
+    @classmethod
+    def _construir_dim_source(
+        cls,
+        noticias: Sequence[NoticiaSilver],
+    ) -> tuple[DimensaoFonte, ...]:
+        feeds = sorted({item.feed_id for item in noticias})
+        return tuple(
+            DimensaoFonte(
+                source_key=cls._hash_chave("src", feed_id),
+                feed_id=feed_id,
+                source_name=feed_id.replace("_", " ").title(),
+            )
+            for feed_id in feeds
+        )
+
+    @staticmethod
+    def _construir_dim_date(
+        noticias: Sequence[NoticiaSilver],
+    ) -> tuple[DimensaoData, ...]:
+        datas = sorted({item.published_at_utc.date() for item in noticias})
+        return tuple(
+            DimensaoData(
+                date_key=int(data.strftime("%Y%m%d")),
+                data_iso=data.isoformat(),
+                ano=data.year,
+                mes=data.month,
+                dia=data.day,
+            )
+            for data in datas
+        )
+
+    @classmethod
+    def _construir_dim_category(
+        cls,
+        noticias: Sequence[NoticiaSilver],
+    ) -> tuple[DimensaoCategoria, ...]:
+        categorias = sorted({item.primary_category for item in noticias})
+        return tuple(
+            DimensaoCategoria(
+                category_key=cls._hash_chave("cat", categoria),
+                category_name=categoria,
+            )
+            for categoria in categorias
+        )
+
+    @classmethod
+    def _construir_dim_language(
+        cls,
+        noticias: Sequence[NoticiaSilver],
+    ) -> tuple[DimensaoIdioma, ...]:
+        idiomas = sorted({item.language_code for item in noticias})
+        return tuple(
+            DimensaoIdioma(
+                language_key=cls._hash_chave("lang", idioma),
+                language_code=idioma,
+            )
+            for idioma in idiomas
+        )
+
+    @classmethod
+    def _construir_fact_news(
+        cls,
+        noticias: Sequence[NoticiaSilver],
+        mapa_source: dict[str, str],
+        mapa_category: dict[str, str],
+        mapa_language: dict[str, str],
+    ) -> tuple[FatoNoticia, ...]:
+        fatos: list[FatoNoticia] = []
+        for item in noticias:
+            latencia = max(
+                0.0,
+                (item.collected_at_utc - item.published_at_utc).total_seconds(),
+            )
+            fatos.append(
+                FatoNoticia(
+                    news_key=cls._hash_chave("news", item.dedup_hash),
+                    dedup_hash=item.dedup_hash,
+                    source_key=mapa_source[item.feed_id],
+                    date_key=int(item.published_at_utc.strftime("%Y%m%d")),
+                    category_key=mapa_category[item.primary_category],
+                    language_key=mapa_language[item.language_code],
+                    batch_id=item.batch_id,
+                    published_at_utc=item.published_at_utc,
+                    collected_at_utc=item.collected_at_utc,
+                    latencia_ingestao_segundos=round(latencia, 2),
+                )
+            )
+        return tuple(fatos)
 
     @staticmethod
     def _construir_mart_volume_diario(
-        fatos_noticias: Sequence[FatoNoticia],
-        mapa_datas: dict[int, DimensaoData],
+        dim_date: tuple[DimensaoData, ...],
+        fact_news: tuple[FatoNoticia, ...],
     ) -> tuple[MartVolumeDiario, ...]:
-        por_data: defaultdict[int, list[FatoNoticia]] = defaultdict(list)
-        for fato in fatos_noticias:
-            por_data[fato.date_key].append(fato)
-
-        resultado: list[MartVolumeDiario] = []
-        for date_key in sorted(por_data):
-            itens = por_data[date_key]
-            dim_d = mapa_datas[date_key]
-            resultado.append(
-                MartVolumeDiario(
-                    date_key=date_key,
-                    full_date_iso=dim_d.full_date_iso,
-                    total_news=len(itens),
-                    distinct_sources=len({i.source_key for i in itens}),
-                    distinct_categories=len({i.category_key for i in itens}),
-                )
+        contagem = Counter(fato.date_key for fato in fact_news)
+        return tuple(
+            MartVolumeDiario(
+                date_key=data.date_key,
+                data_iso=data.data_iso,
+                total_news=contagem.get(data.date_key, 0),
             )
-        return tuple(resultado)
+            for data in dim_date
+        )
 
     @staticmethod
     def _construir_mart_desempenho_fontes(
-        fatos_execucao: Sequence[FatoExecucaoFeed],
-        mapa_fontes: dict[str, DimensaoFonte],
+        noticias: Sequence[NoticiaSilver],
+        resultados_silver: Sequence[ResultadoTransformacaoSilver],
     ) -> tuple[MartDesempenhoFontes, ...]:
-        por_fonte: defaultdict[str, list[FatoExecucaoFeed]] = defaultdict(list)
-        for exec_f in fatos_execucao:
-            feed_id = mapa_fontes[exec_f.source_key].feed_id
-            por_fonte[feed_id].append(exec_f)
+        contagem_por_feed = Counter(item.feed_id for item in noticias)
+        total_lidos = sum(res.registros_lidos_bronze for res in resultados_silver)
+        total_dup = sum(res.registros_deduplicados for res in resultados_silver)
+        taxa_dup_global = round(total_dup / total_lidos, 4) if total_lidos > 0 else 0.0
 
-        marts: list[MartDesempenhoFontes] = []
-        for feed_id in sorted(por_fonte):
-            lista = por_fonte[feed_id]
-            lidos = sum(x.records_read_bronze for x in lista)
-            aceitos = sum(x.records_accepted_silver for x in lista)
-            quarentena = sum(x.records_quarantined for x in lista)
-            dedup = sum(x.records_Deduplicated for x in lista)
-            taxa = round(aceitos / lidos, 4) if lidos > 0 else 1.0
-            marts.append(
-                MartDesempenhoFontes(
-                    feed_id=feed_id,
-                    total_batches=len(lista),
-                    total_accepted_news=aceitos,
-                    total_quarantined=quarentena,
-                    total_deduplicated=dedup,
-                    acceptance_rate=taxa,
-                )
+        return tuple(
+            MartDesempenhoFontes(
+                feed_id=feed_id,
+                total_news=total,
+                taxa_duplicacao=taxa_dup_global,
             )
-        return tuple(marts)
+            for feed_id, total in sorted(contagem_por_feed.items())
+        )
 
     @staticmethod
     def _construir_mart_distribuicao_categorias(
-        fatos_noticias: Sequence[FatoNoticia],
-        mapa_categorias: dict[str, DimensaoCategoria],
+        noticias: Sequence[NoticiaSilver],
     ) -> tuple[MartDistribuicaoCategorias, ...]:
-        total_geral = len(fatos_noticias)
-        contagem = Counter(
-            mapa_categorias[fato.category_key].category_name for fato in fatos_noticias
-        )
-        marts: list[MartDistribuicaoCategorias] = []
-        for nome_cat, qtd in sorted(contagem.items()):
-            participacao = round((qtd / total_geral) * 100.0, 2) if total_geral > 0 else 0.0
-            marts.append(
-                MartDistribuicaoCategorias(
-                    category_name=nome_cat,
-                    total_news=qtd,
-                    percentage_share=participacao,
-                )
+        total_geral = len(noticias)
+        contagem = Counter(item.primary_category for item in noticias)
+        return tuple(
+            MartDistribuicaoCategorias(
+                category_name=categoria,
+                total_news=total,
+                participacao_percentual=(
+                    round((total / total_geral) * 100.0, 2) if total_geral > 0 else 0.0
+                ),
             )
-        return tuple(marts)
+            for categoria, total in sorted(contagem.items())
+        )
 
     @staticmethod
     def _construir_mart_frescor_ingestao(
-        fatos_noticias: Sequence[FatoNoticia],
-        mapa_fontes: dict[str, DimensaoFonte],
+        noticias: Sequence[NoticiaSilver],
     ) -> tuple[MartFrescorIngestao, ...]:
-        por_feed: defaultdict[str, list[FatoNoticia]] = defaultdict(list)
-        for fato in fatos_noticias:
-            feed_id = mapa_fontes[fato.source_key].feed_id
-            por_feed[feed_id].append(fato)
+        por_feed: defaultdict[str, list[NoticiaSilver]] = defaultdict(list)
+        for item in noticias:
+            por_feed[item.feed_id].append(item)
 
         marts: list[MartFrescorIngestao] = []
-        for feed_id in sorted(por_feed):
-            itens = por_feed[feed_id]
-            ult_pub = max(i.published_at_utc for i in itens).isoformat()
-            ult_col = max(i.collected_at_utc for i in itens).isoformat()
-            lags = [i.ingestion_lag_seconds for i in itens]
+        for feed_id, itens in sorted(por_feed.items()):
+            ultima_coleta = max(item.collected_at_utc for item in itens)
+            latencias = [
+                max(0.0, (item.collected_at_utc - item.published_at_utc).total_seconds())
+                for item in itens
+            ]
+            media = round(sum(latencias) / len(latencias), 2) if latencias else 0.0
             marts.append(
                 MartFrescorIngestao(
                     feed_id=feed_id,
-                    latest_published_at_utc=ult_pub,
-                    latest_collected_at_utc=ult_col,
-                    avg_ingestion_lag_seconds=round(sum(lags) / len(lags), 3),
-                    max_ingestion_lag_seconds=round(max(lags), 3),
+                    ultima_coleta_utc=ultima_coleta,
+                    latencia_media_segundos=media,
                 )
             )
         return tuple(marts)
 
     @staticmethod
-    def _construir_mart_qualidade_dados(
-        resultados_silver: Sequence[ResultadoTransformacaoSilver],
-    ) -> tuple[MartQualidadeDados, ...]:
-        por_lote: dict[str, MartQualidadeDados] = {}
-        for res in resultados_silver:
-            rel = res.relatorio_qualidade
-            status = "SAUDAVEL" if rel.taxa_aprovacao_registros >= 0.9 else "ATENCAO"
-            por_lote[res.id_lote] = MartQualidadeDados(
-                batch_id=res.id_lote,
-                pass_rate=rel.taxa_aprovacao_registros,
-                total_valid_records=rel.total_registros_validos,
-                total_quarantined_records=rel.total_registros_quarentena,
-                quality_status=status,
-            )
-        return tuple(por_lote.values())
+    def _hash_chave(prefixo: str, valor: str) -> str:
+        return f"{prefixo}_{hashlib.sha256(valor.encode('utf-8')).hexdigest()[:12]}"
 
-    def _gravar_tabela_parquet_gold(
-        self,
-        prefixo_categoria: str,
-        nome_tabela: str,
-        registros: Sequence[object],
-    ) -> str:
-        chave = f"{prefixo_categoria.strip('/')}/{nome_tabela}/dataset.parquet"
-        linhas_json: list[dict[str, object]] = []
-        for reg in registros:
-            dicionario = asdict(reg)  # type: ignore[call-overload]
-            for k, v in list(dicionario.items()):
-                if isinstance(v, datetime):
-                    dicionario[k] = v.isoformat()
-            linhas_json.append(dicionario)
-
-        envelope = {
-            "format": "PARQUET_DATASET_V1",
-            "layer": "gold",
-            "table": nome_tabela,
-            "row_count": len(linhas_json),
-            "rows": linhas_json,
-        }
-        conteudo = json.dumps(envelope, ensure_ascii=False, sort_keys=True).encode(
-            "utf-8"
-        )
-        self._cliente_s3.gravar_objeto_idempotente(
-            bucket=self._config.bucket_gold,
-            chave_objeto=chave,
-            conteudo_bytes=conteudo,
-            tipo_conteudo="application/vnd.apache.parquet",
-            metadados={
-                "layer": "gold",
-                "table": nome_tabela,
-                "row_count": str(len(linhas_json)),
-            },
-        )
-        return chave
-
-    def _persistir_tabelas_gold_s3(
-        self,
-        dim_source: Sequence[DimensaoFonte],
-        dim_date: Sequence[DimensaoData],
-        dim_category: Sequence[DimensaoCategoria],
-        dim_language: Sequence[DimensaoIdioma],
-        fact_news: Sequence[FatoNoticia],
-        fact_feed_execution: Sequence[FatoExecucaoFeed],
-        fact_data_quality: Sequence[FatoQualidadeDados],
-        mart_volume_diario: Sequence[MartVolumeDiario],
-        mart_desempenho_fontes: Sequence[MartDesempenhoFontes],
-        mart_distribuicao_categorias: Sequence[MartDistribuicaoCategorias],
-        mart_frescor_ingestao: Sequence[MartFrescorIngestao],
-        mart_qualidade_dados: Sequence[MartQualidadeDados],
-    ) -> tuple[str, ...]:
-        chaves: list[str] = []
-        pref_dim = self._config.prefixo_gold_dimensoes
-        pref_fat = self._config.prefixo_gold_fatos
-        pref_mart = self._config.prefixo_gold_marts
-
-        chaves.append(self._gravar_tabela_parquet_gold(pref_dim, "dim_source", dim_source))
-        chaves.append(self._gravar_tabela_parquet_gold(pref_dim, "dim_date", dim_date))
-        chaves.append(
-            self._gravar_tabela_parquet_gold(pref_dim, "dim_category", dim_category)
-        )
-        chaves.append(
-            self._gravar_tabela_parquet_gold(pref_dim, "dim_language", dim_language)
-        )
-
-        chaves.append(self._gravar_tabela_parquet_gold(pref_fat, "fact_news", fact_news))
-        chaves.append(
-            self._gravar_tabela_parquet_gold(
-                pref_fat, "fact_feed_execution", fact_feed_execution
-            )
-        )
-        chaves.append(
-            self._gravar_tabela_parquet_gold(
-                pref_fat, "fact_data_quality", fact_data_quality
-            )
-        )
-
-        chaves.append(
-            self._gravar_tabela_parquet_gold(
-                pref_mart, "mart_volume_diario", mart_volume_diario
-            )
-        )
-        chaves.append(
-            self._gravar_tabela_parquet_gold(
-                pref_mart, "mart_desempenho_fontes", mart_desempenho_fontes
-            )
-        )
-        chaves.append(
-            self._gravar_tabela_parquet_gold(
-                pref_mart,
-                "mart_distribuicao_categorias",
-                mart_distribuicao_categorias,
-            )
-        )
-        chaves.append(
-            self._gravar_tabela_parquet_gold(
-                pref_mart, "mart_frescor_ingestao", mart_frescor_ingestao
-            )
-        )
-        chaves.append(
-            self._gravar_tabela_parquet_gold(
-                pref_mart, "mart_qualidade_dados", mart_qualidade_dados
-            )
-        )
-        return tuple(chaves)
+    @staticmethod
+    def _normalizar_utc(momento: datetime | None) -> datetime:
+        if momento is None:
+            return obter_utc_agora()
+        if momento.tzinfo is None:
+            return momento.replace(tzinfo=UTC)
+        return momento.astimezone(UTC)

@@ -1,53 +1,53 @@
-"""Controlador de limite de requisições por minuto por domínio (rate limiter)."""
+"""Limitador de taxa por domínio usando janela deslizante de 60 segundos."""
 
-from collections import defaultdict, deque
+import time
+from collections import deque
 from collections.abc import Callable
-from datetime import UTC, datetime
-from typing import final
+from typing import Final, final
 
-from enterprise_news.nucleo_dominio.excecoes_dominio import ErroLimiteTaxaDominio
+from enterprise_news.nucleo_dominio.excecoes_dominio import (
+    ErroLimiteTaxaDominio,
+    ErroValidacaoConfiguracao,
+)
+
+JANELA_RATE_LIMIT_SEGUNDOS: Final[float] = 60.0
 
 
 @final
 class LimitadorTaxaDominio:
-    """Controlador de limite de requisições por minuto por domínio usando janela deslizante."""
+    """Controla a taxa máxima de requisições por minuto por domínio de destino."""
 
     def __init__(
         self,
         maximo_requisicoes_por_minuto: int,
-        relogio_monotonico: Callable[[], float] | None = None,
-        janela_segundos: float = 60.0,
+        relogio_monotonico: Callable[[], float] = time.monotonic,
     ) -> None:
         if maximo_requisicoes_por_minuto <= 0:
-            raise ValueError("O limite de requisições por minuto deve ser positivo.")
-        self._maximo_requisicoes = maximo_requisicoes_por_minuto
-        self._janela_segundos = janela_segundos
-        self._relogio = (
-            relogio_monotonico if relogio_monotonico is not None else self._agora_padrao
-        )
-        self._historico_por_dominio: defaultdict[str, deque[float]] = defaultdict(deque)
+            raise ErroValidacaoConfiguracao(
+                "O limite de requisições por minuto deve ser maior que zero."
+            )
+        self._maximo_por_minuto = maximo_requisicoes_por_minuto
+        self._relogio = relogio_monotonico
+        self._acessos_por_dominio: dict[str, deque[float]] = {}
 
-    @staticmethod
-    def _agora_padrao() -> float:
-        return datetime.now(tz=UTC).timestamp()
+    @property
+    def maximo_requisicoes_por_minuto(self) -> int:
+        """Limite configurado de requisições por minuto por domínio."""
+        return self._maximo_por_minuto
 
     def registrar_acesso(self, dominio: str) -> None:
-        """Verifica e registra acesso ao domínio ou lança ErroLimiteTaxaDominio."""
-        dominio_chave = dominio.strip().lower()
-        instante_atual = self._relogio()
-        fila_tempos = self._historico_por_dominio[dominio_chave]
+        """Registra um acesso ao domínio ou lança ErroLimiteTaxaDominio se excedido."""
+        chave_dominio = dominio.strip().lower()
+        agora = self._relogio()
+        janela = self._acessos_por_dominio.setdefault(chave_dominio, deque())
 
-        limite_inferior = instante_atual - self._janela_segundos
-        while fila_tempos and fila_tempos[0] <= limite_inferior:
-            fila_tempos.popleft()
+        while janela and (agora - janela[0]) >= JANELA_RATE_LIMIT_SEGUNDOS:
+            janela.popleft()
 
-        if len(fila_tempos) >= self._maximo_requisicoes:
-            tempo_restante = max(0.1, (fila_tempos[0] + self._janela_segundos) - instante_atual)
+        if len(janela) >= self._maximo_por_minuto:
             raise ErroLimiteTaxaDominio(
-                f"Limite de taxa atingido para o domínio '{dominio_chave}' "
-                f"({self._maximo_requisicoes} req/{self._janela_segundos}s).",
-                aguardar_segundos=tempo_restante,
+                f"Limite de {self._maximo_por_minuto} requisições/minuto excedido "
+                f"para o domínio '{chave_dominio}'."
             )
 
-        fila_tempos.append(instante_atual)
-
+        janela.append(agora)

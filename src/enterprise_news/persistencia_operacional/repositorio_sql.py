@@ -1,313 +1,361 @@
-"""Repositório operacional SQL (PostgreSQL DDL e SQLite transacional)."""
+"""Repositório operacional SQL (SQLite local/memória com DDL compatível com PostgreSQL)."""
 
+import json
 import sqlite3
-from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+import time
+from collections.abc import Callable
+from datetime import datetime
 from typing import final
 
-from enterprise_news.ingestao_rss.analisador_xml import NoticiaRssColetada
+from enterprise_news.nucleo_dominio.excecoes_dominio import ErroPersistenciaOperacional
 from enterprise_news.persistencia_operacional.modelos_operacionais import (
-    EstadoOperacionalFeed,
-    RegistroMensagemDlq,
+    EstadoHttpFeed,
+    NoticiaRssExtraida,
+    RegistroDlqFeed,
+    RegistroExecucaoFeed,
     StatusExecucaoFeed,
+)
+
+DDL_TABELAS_OPERACIONAIS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS enl_estado_http_feed (
+        identificador_feed TEXT PRIMARY KEY,
+        etag TEXT,
+        ultimo_modificado TEXT,
+        atualizado_em_utc TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS enl_bloqueio_feed (
+        identificador_feed TEXT PRIMARY KEY,
+        expira_em_monotonico REAL NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS enl_noticias_deduplicacao (
+        identificador_feed TEXT NOT NULL,
+        chave_deduplicacao TEXT NOT NULL,
+        guid TEXT,
+        titulo TEXT NOT NULL,
+        link TEXT NOT NULL,
+        publicado_em_utc TEXT,
+        coletado_em_utc TEXT NOT NULL,
+        PRIMARY KEY (identificador_feed, chave_deduplicacao)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS enl_execucoes_feed (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        identificador_feed TEXT NOT NULL,
+        status TEXT NOT NULL,
+        codigo_http INTEGER,
+        noticias_inseridas INTEGER NOT NULL,
+        noticias_duplicadas INTEGER NOT NULL,
+        tentativas_executadas INTEGER NOT NULL,
+        atrasos_json TEXT NOT NULL,
+        encaminhado_dlq INTEGER NOT NULL,
+        mensagem_erro TEXT,
+        executado_em_utc TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS enl_registros_dlq (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        identificador_feed TEXT NOT NULL,
+        fila_dlq TEXT NOT NULL,
+        exchange_dlx TEXT NOT NULL,
+        motivo TEXT NOT NULL,
+        tentativas_executadas INTEGER NOT NULL,
+        codigo_http INTEGER,
+        registrado_em_utc TEXT NOT NULL
+    )
+    """,
 )
 
 
 @final
 class RepositorioOperacionalSql:
-    """Repositório operacional SQL (compatível com PostgreSQL DDL e SQLite transacional)."""
+    """Persistência operacional em banco relacional para controle de ingestão RSS."""
 
-    DDL_TABELAS_POSTGRESQL: str = """
-    CREATE TABLE IF NOT EXISTS enl_controle_feeds (
-        identificador_feed VARCHAR(120) PRIMARY KEY,
-        etag TEXT,
-        ultima_modificacao TEXT,
-        bloqueado_ate_utc TIMESTAMPTZ,
-        ultimo_status VARCHAR(40) NOT NULL,
-        ultima_execucao_utc TIMESTAMPTZ,
-        total_coletados INTEGER NOT NULL DEFAULT 0,
-        total_duplicados INTEGER NOT NULL DEFAULT 0,
-        total_falhas INTEGER NOT NULL DEFAULT 0,
-        ultimo_erro TEXT
-    );
-    CREATE TABLE IF NOT EXISTS enl_hashes_noticias (
-        hash_deduplicacao VARCHAR(64) PRIMARY KEY,
-        identificador_feed VARCHAR(120) NOT NULL,
-        guid_item TEXT NOT NULL,
-        publicado_em_utc TIMESTAMPTZ NOT NULL,
-        coletado_em_utc TIMESTAMPTZ NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS enl_registros_dlq (
-        identificador_feed VARCHAR(120) NOT NULL,
-        fila_origem VARCHAR(120) NOT NULL,
-        fila_dlq VARCHAR(120) NOT NULL,
-        exchange_dlx VARCHAR(120) NOT NULL,
-        tentativas_executadas INTEGER NOT NULL,
-        motivo_erro TEXT NOT NULL,
-        registrado_em_utc TIMESTAMPTZ NOT NULL
-    );
-    """
-
-    def __init__(self, caminho_sqlite: str = ":memory:") -> None:
-        self._conexao = sqlite3.connect(caminho_sqlite)
-        self._inicializar_schema()
-
-    def _inicializar_schema(self) -> None:
-        with self._conexao:
-            self._conexao.executescript(self.DDL_TABELAS_POSTGRESQL)
-
-    def adquirir_bloqueio_feed(
+    def __init__(
         self,
-        identificador_feed: str,
-        duracao_segundos: int,
-        instante_utc: datetime | None = None,
-    ) -> bool:
-        agora = (
-            instante_utc.astimezone(UTC)
-            if instante_utc is not None
-            else datetime.now(tz=UTC)
-        )
-        atual = self.obter_estado_feed(identificador_feed)
-        if atual.bloqueado_ate_utc is not None and atual.bloqueado_ate_utc > agora:
-            return False
+        caminho_banco: str,
+        relogio_monotonico: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._caminho_banco = caminho_banco
+        self._relogio = relogio_monotonico
+        try:
+            self._conexao = sqlite3.connect(caminho_banco)
+            self._inicializar_esquema()
+        except sqlite3.Error as erro:
+            raise ErroPersistenciaOperacional(
+                f"Falha ao inicializar repositório operacional SQL em '{caminho_banco}'."
+            ) from erro
 
-        bloqueado_ate = (agora + timedelta(seconds=duracao_segundos)).isoformat()
+    def _inicializar_esquema(self) -> None:
         with self._conexao:
-            self._conexao.execute(
-                """
-                INSERT INTO enl_controle_feeds (
-                    identificador_feed, bloqueado_ate_utc, ultimo_status
-                ) VALUES (?, ?, ?)
-                ON CONFLICT(identificador_feed) DO UPDATE SET
-                    bloqueado_ate_utc = excluded.bloqueado_ate_utc,
-                    ultimo_status = excluded.ultimo_status
-                """,
-                (identificador_feed, bloqueado_ate, StatusExecucaoFeed.EM_EXECUCAO.value),
-            )
-        return True
+            for instrucao in DDL_TABELAS_OPERACIONAIS:
+                self._conexao.execute(instrucao)
 
-    def liberar_bloqueio_feed(self, identificador_feed: str) -> None:
-        with self._conexao:
-            self._conexao.execute(
-                "UPDATE enl_controle_feeds SET bloqueado_ate_utc = NULL "
-                "WHERE identificador_feed = ?",
-                (identificador_feed,),
-            )
+    def fechar(self) -> None:
+        """Fecha a conexão SQL aberta pelo repositório."""
+        self._conexao.close()
 
-    def obter_estado_feed(self, identificador_feed: str) -> EstadoOperacionalFeed:
+    def obter_estado_http(self, identificador_feed: str) -> EstadoHttpFeed | None:
+        """Consulta ETag e Last-Modified persistidos para o feed."""
         cursor = self._conexao.execute(
             """
-            SELECT etag, ultima_modificacao, bloqueado_ate_utc, ultimo_status,
-                   ultima_execucao_utc, total_coletados, total_duplicados,
-                   total_falhas, ultimo_erro
-            FROM enl_controle_feeds
+            SELECT identificador_feed, etag, ultimo_modificado, atualizado_em_utc
+            FROM enl_estado_http_feed
             WHERE identificador_feed = ?
             """,
             (identificador_feed,),
         )
         linha = cursor.fetchone()
         if linha is None:
-            return EstadoOperacionalFeed(identificador_feed=identificador_feed)
-
-        etag_val: str | None = str(linha[0]) if linha[0] is not None else None
-        mod_val: str | None = str(linha[1]) if linha[1] is not None else None
-        bloq_val = (
-            datetime.fromisoformat(str(linha[2])).astimezone(UTC)
-            if linha[2] is not None
-            else None
-        )
-        status_val = StatusExecucaoFeed(str(linha[3]))
-        exec_val = (
-            datetime.fromisoformat(str(linha[4])).astimezone(UTC)
-            if linha[4] is not None
-            else None
-        )
-        return EstadoOperacionalFeed(
-            identificador_feed=identificador_feed,
-            etag=etag_val,
-            ultima_modificacao=mod_val,
-            bloqueado_ate_utc=bloq_val,
-            ultimo_status=status_val,
-            ultima_execucao_utc=exec_val,
-            total_coletados=int(linha[5]),
-            total_duplicados=int(linha[6]),
-            total_falhas=int(linha[7]),
-            ultimo_erro=str(linha[8]) if linha[8] is not None else None,
+            return None
+        return EstadoHttpFeed(
+            identificador_feed=str(linha[0]),
+            etag=str(linha[1]) if linha[1] is not None else None,
+            ultimo_modificado=str(linha[2]) if linha[2] is not None else None,
+            atualizado_em_utc=datetime.fromisoformat(str(linha[3])),
         )
 
-    def registrar_sucesso_coleta(
+    def salvar_estado_http(self, estado: EstadoHttpFeed) -> None:
+        """Insere ou atualiza ETag e Last-Modified do feed."""
+        with self._conexao:
+            self._conexao.execute(
+                """
+                INSERT INTO enl_estado_http_feed (
+                    identificador_feed, etag, ultimo_modificado, atualizado_em_utc
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(identificador_feed) DO UPDATE SET
+                    etag = excluded.etag,
+                    ultimo_modificado = excluded.ultimo_modificado,
+                    atualizado_em_utc = excluded.atualizado_em_utc
+                """,
+                (
+                    estado.identificador_feed,
+                    estado.etag,
+                    estado.ultimo_modificado,
+                    estado.atualizado_em_utc.isoformat(),
+                ),
+            )
+
+    def adquirir_bloqueio_feed(
         self,
         identificador_feed: str,
-        noticias_novas: Sequence[NoticiaRssColetada],
-        duplicadas_intra_feed: int,
-        novo_etag: str | None,
-        nova_ultima_modificacao: str | None,
-        nao_modificado_304: bool = False,
-        instante_utc: datetime | None = None,
-    ) -> tuple[int, int]:
-        agora = (
-            instante_utc.astimezone(UTC)
-            if instante_utc is not None
-            else datetime.now(tz=UTC)
-        )
-        atual = self.obter_estado_feed(identificador_feed)
-        inseridas = 0
-        duplicadas_banco = 0
-
+        duracao_segundos: int,
+    ) -> bool:
+        """Adquire lock transacional por feed respeitando TTL em segundos."""
+        agora = self._relogio()
+        novo_limite = agora + float(duracao_segundos)
         with self._conexao:
-            for noticia in noticias_novas:
+            cursor = self._conexao.execute(
+                """
+                SELECT expira_em_monotonico
+                FROM enl_bloqueio_feed
+                WHERE identificador_feed = ?
+                """,
+                (identificador_feed,),
+            )
+            linha = cursor.fetchone()
+            if linha is not None and float(linha[0]) > agora:
+                return False
+
+            self._conexao.execute(
+                """
+                INSERT INTO enl_bloqueio_feed (identificador_feed, expira_em_monotonico)
+                VALUES (?, ?)
+                ON CONFLICT(identificador_feed) DO UPDATE SET
+                    expira_em_monotonico = excluded.expira_em_monotonico
+                """,
+                (identificador_feed, novo_limite),
+            )
+        return True
+
+    def liberar_bloqueio_feed(self, identificador_feed: str) -> None:
+        """Remove o lock ativo do feed após término da execução."""
+        with self._conexao:
+            self._conexao.execute(
+                "DELETE FROM enl_bloqueio_feed WHERE identificador_feed = ?",
+                (identificador_feed,),
+            )
+
+    def registrar_noticias(
+        self,
+        identificador_feed: str,
+        noticias: tuple[NoticiaRssExtraida, ...],
+    ) -> tuple[int, int]:
+        """Persiste chaves de deduplicação e contabiliza inseridas vs. duplicadas."""
+        inseridas = 0
+        duplicadas = 0
+        with self._conexao:
+            for noticia in noticias:
                 cursor = self._conexao.execute(
                     """
-                    INSERT OR IGNORE INTO enl_hashes_noticias (
-                        hash_deduplicacao, identificador_feed, guid_item,
-                        publicado_em_utc, coletado_em_utc
-                    ) VALUES (?, ?, ?, ?, ?)
+                    INSERT OR IGNORE INTO enl_noticias_deduplicacao (
+                        identificador_feed,
+                        chave_deduplicacao,
+                        guid,
+                        titulo,
+                        link,
+                        publicado_em_utc,
+                        coletado_em_utc
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        noticia.hash_deduplicacao,
-                        noticia.identificador_feed,
-                        noticia.guid_item,
-                        noticia.publicado_em_utc.isoformat(),
+                        identificador_feed,
+                        noticia.chave_deduplicacao,
+                        noticia.guid,
+                        noticia.titulo,
+                        noticia.link,
+                        noticia.publicado_em_utc.isoformat()
+                        if noticia.publicado_em_utc is not None
+                        else None,
                         noticia.coletado_em_utc.isoformat(),
                     ),
                 )
                 if cursor.rowcount == 1:
                     inseridas += 1
                 else:
-                    duplicadas_banco += 1
+                    duplicadas += 1
+        return inseridas, duplicadas
 
-            duplicadas_ciclo = duplicadas_intra_feed + duplicadas_banco
-            novo_status = (
-                StatusExecucaoFeed.NAO_MODIFICADO_304
-                if nao_modificado_304
-                else StatusExecucaoFeed.SUCESSO
-            )
-            etag_final = novo_etag if novo_etag is not None else atual.etag
-            mod_final = (
-                nova_ultima_modificacao
-                if nova_ultima_modificacao is not None
-                else atual.ultima_modificacao
-            )
-
-            self._conexao.execute(
-                """
-                INSERT INTO enl_controle_feeds (
-                    identificador_feed, etag, ultima_modificacao, bloqueado_ate_utc,
-                    ultimo_status, ultima_execucao_utc, total_coletados,
-                    total_duplicados, total_falhas, ultimo_erro
-                ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, NULL)
-                ON CONFLICT(identificador_feed) DO UPDATE SET
-                    etag = excluded.etag,
-                    ultima_modificacao = excluded.ultima_modificacao,
-                    bloqueado_ate_utc = NULL,
-                    ultimo_status = excluded.ultimo_status,
-                    ultima_execucao_utc = excluded.ultima_execucao_utc,
-                    total_coletados = excluded.total_coletados,
-                    total_duplicados = excluded.total_duplicados,
-                    ultimo_erro = NULL
-                """,
-                (
-                    identificador_feed,
-                    etag_final,
-                    mod_final,
-                    novo_status.value,
-                    agora.isoformat(),
-                    atual.total_coletados + inseridas,
-                    atual.total_duplicados + duplicadas_ciclo,
-                    atual.total_falhas,
-                ),
-            )
-
-        return inseridas, duplicadas_ciclo
-
-    def registrar_falha_coleta(
-        self,
-        identificador_feed: str,
-        motivo_erro: str,
-        enviado_dlq: bool = False,
-        instante_utc: datetime | None = None,
-    ) -> EstadoOperacionalFeed:
-        agora = (
-            instante_utc.astimezone(UTC)
-            if instante_utc is not None
-            else datetime.now(tz=UTC)
-        )
-        atual = self.obter_estado_feed(identificador_feed)
-        status = (
-            StatusExecucaoFeed.ENVIADO_DLQ
-            if enviado_dlq
-            else StatusExecucaoFeed.FALHA_TRANSITORIA
-        )
+    def registrar_execucao(self, registro: RegistroExecucaoFeed) -> None:
+        """Persiste o resumo auditável de execução da tarefa de ingestão."""
         with self._conexao:
             self._conexao.execute(
                 """
-                INSERT INTO enl_controle_feeds (
-                    identificador_feed, etag, ultima_modificacao, bloqueado_ate_utc,
-                    ultimo_status, ultima_execucao_utc, total_coletados,
-                    total_duplicados, total_falhas, ultimo_erro
-                ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(identificador_feed) DO UPDATE SET
-                    bloqueado_ate_utc = NULL,
-                    ultimo_status = excluded.ultimo_status,
-                    ultima_execucao_utc = excluded.ultima_execucao_utc,
-                    total_falhas = excluded.total_falhas,
-                    ultimo_erro = excluded.ultimo_erro
+                INSERT INTO enl_execucoes_feed (
+                    identificador_feed,
+                    status,
+                    codigo_http,
+                    noticias_inseridas,
+                    noticias_duplicadas,
+                    tentativas_executadas,
+                    atrasos_json,
+                    encaminhado_dlq,
+                    mensagem_erro,
+                    executado_em_utc
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    identificador_feed,
-                    atual.etag,
-                    atual.ultima_modificacao,
-                    status.value,
-                    agora.isoformat(),
-                    atual.total_coletados,
-                    atual.total_duplicados,
-                    atual.total_falhas + 1,
-                    motivo_erro,
+                    registro.identificador_feed,
+                    registro.status.value,
+                    registro.codigo_http,
+                    registro.noticias_inseridas,
+                    registro.noticias_duplicadas,
+                    registro.tentativas_executadas,
+                    json.dumps(list(registro.atrasos_retentativa_segundos)),
+                    1 if registro.encaminhado_dlq else 0,
+                    registro.mensagem_erro,
+                    registro.executado_em_utc.isoformat(),
                 ),
             )
-        return self.obter_estado_feed(identificador_feed)
 
-    def registrar_envio_dlq(self, registro: RegistroMensagemDlq) -> None:
+    def registrar_dlq(self, registro: RegistroDlqFeed) -> None:
+        """Persiste o registro de encaminhamento de falha exaurida à DLQ."""
         with self._conexao:
             self._conexao.execute(
                 """
                 INSERT INTO enl_registros_dlq (
-                    identificador_feed, fila_origem, fila_dlq, exchange_dlx,
-                    tentativas_executadas, motivo_erro, registrado_em_utc
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    identificador_feed,
+                    fila_dlq,
+                    exchange_dlx,
+                    motivo,
+                    tentativas_executadas,
+                    codigo_http,
+                    registrado_em_utc
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     registro.identificador_feed,
-                    registro.fila_origem,
                     registro.fila_dlq,
                     registro.exchange_dlx,
+                    registro.motivo,
                     registro.tentativas_executadas,
-                    registro.motivo_erro,
+                    registro.codigo_http,
                     registro.registrado_em_utc.isoformat(),
                 ),
             )
 
-    def listar_registros_dlq(self) -> tuple[RegistroMensagemDlq, ...]:
+    def listar_registros_dlq(self) -> tuple[RegistroDlqFeed, ...]:
+        """Lista todos os registros encaminhados à DLQ ordenados por inserção."""
         cursor = self._conexao.execute(
             """
-            SELECT identificador_feed, fila_origem, fila_dlq, exchange_dlx,
-                   tentativas_executadas, motivo_erro, registrado_em_utc
+            SELECT
+                identificador_feed,
+                fila_dlq,
+                exchange_dlx,
+                motivo,
+                tentativas_executadas,
+                codigo_http,
+                registrado_em_utc
             FROM enl_registros_dlq
+            ORDER BY id ASC
             """
         )
-        registros: list[RegistroMensagemDlq] = []
+        registros: list[RegistroDlqFeed] = []
         for linha in cursor.fetchall():
             registros.append(
-                RegistroMensagemDlq(
+                RegistroDlqFeed(
                     identificador_feed=str(linha[0]),
-                    fila_origem=str(linha[1]),
-                    fila_dlq=str(linha[2]),
-                    exchange_dlx=str(linha[3]),
+                    fila_dlq=str(linha[1]),
+                    exchange_dlx=str(linha[2]),
+                    motivo=str(linha[3]),
                     tentativas_executadas=int(linha[4]),
-                    motivo_erro=str(linha[5]),
-                    registrado_em_utc=datetime.fromisoformat(str(linha[6])).astimezone(
-                        UTC
-                    ),
+                    codigo_http=int(linha[5]) if linha[5] is not None else None,
+                    registrado_em_utc=datetime.fromisoformat(str(linha[6])),
                 )
             )
         return tuple(registros)
+
+    def listar_execucoes(self) -> tuple[RegistroExecucaoFeed, ...]:
+        """Lista todas as execuções persistidas em ordem cronológica."""
+        cursor = self._conexao.execute(
+            """
+            SELECT
+                identificador_feed,
+                status,
+                codigo_http,
+                noticias_inseridas,
+                noticias_duplicadas,
+                tentativas_executadas,
+                atrasos_json,
+                encaminhado_dlq,
+                mensagem_erro,
+                executado_em_utc
+            FROM enl_execucoes_feed
+            ORDER BY id ASC
+            """
+        )
+        execucoes: list[RegistroExecucaoFeed] = []
+        for linha in cursor.fetchall():
+            atrasos_brutos: object = json.loads(str(linha[6]))
+            atrasos: tuple[float, ...] = ()
+            if isinstance(atrasos_brutos, list):
+                atrasos = tuple(
+                    float(item)
+                    for item in atrasos_brutos
+                    if isinstance(item, (int, float))
+                )
+            execucoes.append(
+                RegistroExecucaoFeed(
+                    identificador_feed=str(linha[0]),
+                    status=StatusExecucaoFeed(str(linha[1])),
+                    codigo_http=int(linha[2]) if linha[2] is not None else None,
+                    noticias_inseridas=int(linha[3]),
+                    noticias_duplicadas=int(linha[4]),
+                    tentativas_executadas=int(linha[5]),
+                    atrasos_retentativa_segundos=atrasos,
+                    encaminhado_dlq=bool(linha[7]),
+                    mensagem_erro=str(linha[8]) if linha[8] is not None else None,
+                    executado_em_utc=datetime.fromisoformat(str(linha[9])),
+                )
+            )
+        return tuple(execucoes)

@@ -1,0 +1,43 @@
+@startuml 06_deployment_isolamento
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Topologia de Deployment — Docker Compose Isolado (news-network 172.28.50.0/24)
+
+node "Host Linux (TZ=America/Sao_Paulo)" {
+  folder "Raiz do Projeto — ./volumes/enl_*" as VOL #FEF9C3 {
+    [enl_rabbitmq | enl_postgres | enl_storage]
+    [enl_celerybeat | enl_trino | enl_trino_catalog]
+    [enl_openmetadata | enl_superset | enl_loki]
+    [enl_spark_* | enl_prometheus_multiproc]
+  }
+
+  package "Serviços Legados Preservados (172.28.50.10 .. .33)" #F1F5F9 {
+    [news_rabbitmq :5672/:15672]
+    [rss_app :8000 | flower :5555]
+    [trino :8080 | spark :7077/:8082/:8083]
+    [prometheus :9090 | grafana :3000]
+  }
+
+  package "Enterprise News Lakehouse — Serviços Exclusivos enl_* (172.28.50.40 .. .48)" #DBEAFE {
+    package "Profile: enl_fundacao (LIVE & HEALTHY)" #DCFCE7 {
+      [enl_rabbitmq\n172.28.50.40\n:5673 / :15673] as RMQ
+      [enl_postgres\n172.28.50.41\n:5433] as PG
+      [enl_storage (RustFS S3)\n172.28.50.42\n:9010 / :9011] as S3
+    }
+    package "Profiles: enl_ingestao | enl_sql | enl_governanca | enl_analytics" #EFF6FF {
+      [enl_celery_worker_rss (.43)\nenl_celery_beat (.44)]
+      [enl_trino (.45 :8085)]
+      [enl_openmetadata (.46 :8585)]
+      [enl_superset (.47 :8088)\nenl_loki (.48 :3100)]
+    }
+  }
+}
+
+RMQ --> VOL : bind mount ./volumes/enl_rabbitmq
+PG --> VOL : bind mount ./volumes/enl_postgres
+S3 --> VOL : bind mount ./volumes/enl_storage
+@enduml

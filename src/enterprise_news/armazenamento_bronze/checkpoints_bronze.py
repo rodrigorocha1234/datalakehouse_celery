@@ -1,122 +1,195 @@
-"""Repositório SQL de checkpoints transacionais de lotes e itens da camada Bronze."""
+"""Repositório SQL de checkpoints de lotes Bronze com máquina de estados estrita."""
 
 import sqlite3
-from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import StrEnum
-from typing import final
+from typing import Final, final
 
-from enterprise_news.nucleo_dominio.excecoes_dominio import ErroTransicaoCheckpoint
+from enterprise_news.nucleo_dominio.excecoes_dominio import (
+    ErroPersistenciaOperacional,
+    ErroTransicaoCheckpoint,
+)
+from enterprise_news.persistencia_operacional.modelos_operacionais import obter_utc_agora
 
 
 class EstadoCheckpointLote(StrEnum):
-    """Estados do ciclo de vida transacional de um lote (batch) na camada Bronze."""
+    """Estados operacionais do ciclo de vida de um lote na Camada Bronze."""
 
-    RECEBIDO = "RECEBIDO"
-    PAYLOAD_GRAVADO = "PAYLOAD_GRAVADO"
-    ITENS_PARCIAIS = "ITENS_PARCIAIS"
-    CONCLUIDO = "CONCLUIDO"
-    QUARENTENA = "QUARENTENA"
-    FALHA_PARCIAL = "FALHA_PARCIAL"
+    INICIADO = "iniciado"
+    PAYLOAD_GRAVADO = "payload_gravado"
+    FALHA_PARCIAL = "falha_parcial"
+    EM_REPLAY = "em_replay"
+    CONCLUIDO = "concluido"
+    QUARENTENA = "quarentena"
+
+
+TRANSICOES_PERMITIDAS: Final[dict[EstadoCheckpointLote, frozenset[EstadoCheckpointLote]]] = {
+    EstadoCheckpointLote.INICIADO: frozenset(
+        {
+            EstadoCheckpointLote.PAYLOAD_GRAVADO,
+            EstadoCheckpointLote.FALHA_PARCIAL,
+            EstadoCheckpointLote.QUARENTENA,
+        }
+    ),
+    EstadoCheckpointLote.PAYLOAD_GRAVADO: frozenset(
+        {
+            EstadoCheckpointLote.CONCLUIDO,
+            EstadoCheckpointLote.FALHA_PARCIAL,
+            EstadoCheckpointLote.QUARENTENA,
+        }
+    ),
+    EstadoCheckpointLote.FALHA_PARCIAL: frozenset(
+        {
+            EstadoCheckpointLote.EM_REPLAY,
+            EstadoCheckpointLote.CONCLUIDO,
+            EstadoCheckpointLote.QUARENTENA,
+        }
+    ),
+    EstadoCheckpointLote.EM_REPLAY: frozenset(
+        {
+            EstadoCheckpointLote.CONCLUIDO,
+            EstadoCheckpointLote.FALHA_PARCIAL,
+        }
+    ),
+    EstadoCheckpointLote.CONCLUIDO: frozenset(),
+    EstadoCheckpointLote.QUARENTENA: frozenset(),
+}
+
+DDL_CHECKPOINTS_BRONZE: Final[str] = """
+CREATE TABLE IF NOT EXISTS enl_checkpoints_bronze (
+    id_lote TEXT PRIMARY KEY,
+    identificador_feed TEXT NOT NULL,
+    bucket_destino TEXT NOT NULL,
+    chave_payload_bruto TEXT NOT NULL,
+    sha256_payload TEXT NOT NULL,
+    estado TEXT NOT NULL,
+    total_itens_esperados INTEGER NOT NULL,
+    total_itens_gravados INTEGER NOT NULL,
+    mensagem_erro TEXT,
+    criado_em_utc TEXT NOT NULL,
+    atualizado_em_utc TEXT NOT NULL
+)
+"""
 
 
 @final
 @dataclass(frozen=True)
-class RegistroCheckpointBronze:
-    """Registro persistido no banco operacional sobre o progresso de um lote Bronze."""
+class CheckpointLoteBronze:
+    """Registro persistido do estado e progresso de um lote na Camada Bronze."""
 
     id_lote: str
     identificador_feed: str
-    hash_payload: str
-    chave_s3_payload: str
+    bucket_destino: str
+    chave_payload_bruto: str
+    sha256_payload: str
     estado: EstadoCheckpointLote
-    codigo_http: int
     total_itens_esperados: int
     total_itens_gravados: int
-    iniciado_em_utc: datetime
+    mensagem_erro: str | None
+    criado_em_utc: datetime
     atualizado_em_utc: datetime
-    motivo_erro: str | None = None
 
 
 @final
 class RepositorioCheckpointsBronzeSql:
-    """Gerencia runs, checkpoints de lotes Bronze e itens gravados em SQL (PostgreSQL / SQLite)."""
+    """Persistência relacional de checkpoints Bronze com validação de transições."""
 
-    DDL_CHECKPOINTS_BRONZE: str = """
-    CREATE TABLE IF NOT EXISTS enl_bronze_lotes (
-        id_lote VARCHAR(80) PRIMARY KEY,
-        identificador_feed VARCHAR(120) NOT NULL,
-        hash_payload VARCHAR(64) NOT NULL,
-        chave_s3_payload TEXT NOT NULL,
-        estado VARCHAR(40) NOT NULL,
-        codigo_http INTEGER NOT NULL,
-        total_itens_esperados INTEGER NOT NULL DEFAULT 0,
-        total_itens_gravados INTEGER NOT NULL DEFAULT 0,
-        iniciado_em_utc TIMESTAMPTZ NOT NULL,
-        atualizado_em_utc TIMESTAMPTZ NOT NULL,
-        motivo_erro TEXT
-    );
-    CREATE TABLE IF NOT EXISTS enl_bronze_itens (
-        hash_deduplicacao VARCHAR(64) PRIMARY KEY,
-        id_lote VARCHAR(80) NOT NULL,
-        identificador_feed VARCHAR(120) NOT NULL,
-        chave_s3_item TEXT NOT NULL,
-        publicado_em_utc TIMESTAMPTZ NOT NULL,
-        gravado_em_utc TIMESTAMPTZ NOT NULL
-    );
-    """
+    def __init__(self, caminho_banco: str) -> None:
+        self._caminho_banco = caminho_banco
+        try:
+            self._conexao = sqlite3.connect(caminho_banco)
+            with self._conexao:
+                self._conexao.execute(DDL_CHECKPOINTS_BRONZE)
+        except sqlite3.Error as erro:
+            raise ErroPersistenciaOperacional(
+                f"Falha ao inicializar checkpoints Bronze SQL em '{caminho_banco}'."
+            ) from erro
 
-    TRANSICOES_VALIDAS: Mapping[EstadoCheckpointLote, frozenset[EstadoCheckpointLote]] = {
-        EstadoCheckpointLote.RECEBIDO: frozenset(
-            {
-                EstadoCheckpointLote.RECEBIDO,
-                EstadoCheckpointLote.PAYLOAD_GRAVADO,
-                EstadoCheckpointLote.QUARENTENA,
-                EstadoCheckpointLote.FALHA_PARCIAL,
-            }
-        ),
-        EstadoCheckpointLote.PAYLOAD_GRAVADO: frozenset(
-            {
-                EstadoCheckpointLote.PAYLOAD_GRAVADO,
-                EstadoCheckpointLote.ITENS_PARCIAIS,
-                EstadoCheckpointLote.CONCLUIDO,
-                EstadoCheckpointLote.QUARENTENA,
-                EstadoCheckpointLote.FALHA_PARCIAL,
-            }
-        ),
-        EstadoCheckpointLote.ITENS_PARCIAIS: frozenset(
-            {
-                EstadoCheckpointLote.ITENS_PARCIAIS,
-                EstadoCheckpointLote.CONCLUIDO,
-                EstadoCheckpointLote.FALHA_PARCIAL,
-            }
-        ),
-        EstadoCheckpointLote.FALHA_PARCIAL: frozenset(
-            {
-                EstadoCheckpointLote.PAYLOAD_GRAVADO,
-                EstadoCheckpointLote.ITENS_PARCIAIS,
-                EstadoCheckpointLote.CONCLUIDO,
-                EstadoCheckpointLote.QUARENTENA,
-                EstadoCheckpointLote.FALHA_PARCIAL,
-            }
-        ),
-        EstadoCheckpointLote.CONCLUIDO: frozenset({EstadoCheckpointLote.CONCLUIDO}),
-        EstadoCheckpointLote.QUARENTENA: frozenset({EstadoCheckpointLote.QUARENTENA}),
-    }
+    def fechar(self) -> None:
+        """Encerra a conexão SQL aberta."""
+        self._conexao.close()
 
-    def __init__(self, caminho_sqlite: str = ":memory:") -> None:
-        self._conexao = sqlite3.connect(caminho_sqlite)
+    def registrar_ou_obter_lote(
+        self,
+        *,
+        id_lote: str,
+        identificador_feed: str,
+        bucket_destino: str,
+        chave_payload_bruto: str,
+        sha256_payload: str,
+        total_itens_esperados: int,
+    ) -> CheckpointLoteBronze:
+        """Cria um novo checkpoint `INICIADO` ou retorna o existente para `id_lote`."""
+        existente = self.obter_lote(id_lote)
+        if existente is not None:
+            return existente
+
+        agora = obter_utc_agora()
         with self._conexao:
-            self._conexao.executescript(self.DDL_CHECKPOINTS_BRONZE)
+            self._conexao.execute(
+                """
+                INSERT INTO enl_checkpoints_bronze (
+                    id_lote,
+                    identificador_feed,
+                    bucket_destino,
+                    chave_payload_bruto,
+                    sha256_payload,
+                    estado,
+                    total_itens_esperados,
+                    total_itens_gravados,
+                    mensagem_erro,
+                    criado_em_utc,
+                    atualizado_em_utc
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    id_lote,
+                    identificador_feed,
+                    bucket_destino,
+                    chave_payload_bruto,
+                    sha256_payload,
+                    EstadoCheckpointLote.INICIADO.value,
+                    total_itens_esperados,
+                    0,
+                    None,
+                    agora.isoformat(),
+                    agora.isoformat(),
+                ),
+            )
 
-    def obter_lote(self, id_lote: str) -> RegistroCheckpointBronze | None:
+        return CheckpointLoteBronze(
+            id_lote=id_lote,
+            identificador_feed=identificador_feed,
+            bucket_destino=bucket_destino,
+            chave_payload_bruto=chave_payload_bruto,
+            sha256_payload=sha256_payload,
+            estado=EstadoCheckpointLote.INICIADO,
+            total_itens_esperados=total_itens_esperados,
+            total_itens_gravados=0,
+            mensagem_erro=None,
+            criado_em_utc=agora,
+            atualizado_em_utc=agora,
+        )
+
+    def obter_lote(self, id_lote: str) -> CheckpointLoteBronze | None:
+        """Consulta um checkpoint pelo identificador do lote."""
         cursor = self._conexao.execute(
             """
-            SELECT id_lote, identificador_feed, hash_payload, chave_s3_payload,
-                   estado, codigo_http, total_itens_esperados, total_itens_gravados,
-                   iniciado_em_utc, atualizado_em_utc, motivo_erro
-            FROM enl_bronze_lotes
+            SELECT
+                id_lote,
+                identificador_feed,
+                bucket_destino,
+                chave_payload_bruto,
+                sha256_payload,
+                estado,
+                total_itens_esperados,
+                total_itens_gravados,
+                mensagem_erro,
+                criado_em_utc,
+                atualizado_em_utc
+            FROM enl_checkpoints_bronze
             WHERE id_lote = ?
             """,
             (id_lote,),
@@ -124,79 +197,32 @@ class RepositorioCheckpointsBronzeSql:
         linha = cursor.fetchone()
         if linha is None:
             return None
-        return RegistroCheckpointBronze(
-            id_lote=str(linha[0]),
-            identificador_feed=str(linha[1]),
-            hash_payload=str(linha[2]),
-            chave_s3_payload=str(linha[3]),
-            estado=EstadoCheckpointLote(str(linha[4])),
-            codigo_http=int(linha[5]),
-            total_itens_esperados=int(linha[6]),
-            total_itens_gravados=int(linha[7]),
-            iniciado_em_utc=datetime.fromisoformat(str(linha[8])).astimezone(UTC),
-            atualizado_em_utc=datetime.fromisoformat(str(linha[9])).astimezone(UTC),
-            motivo_erro=str(linha[10]) if linha[10] is not None else None,
-        )
-
-    def iniciar_ou_retomar_lote(
-        self,
-        id_lote: str,
-        identificador_feed: str,
-        hash_payload: str,
-        chave_s3_payload: str,
-        codigo_http: int,
-        instante_utc: datetime | None = None,
-    ) -> RegistroCheckpointBronze:
-        agora = instante_utc.astimezone(UTC) if instante_utc is not None else datetime.now(tz=UTC)
-        existente = self.obter_lote(id_lote)
-        if existente is not None:
-            return existente
-
-        with self._conexao:
-            self._conexao.execute(
-                """
-                INSERT INTO enl_bronze_lotes (
-                    id_lote, identificador_feed, hash_payload, chave_s3_payload,
-                    estado, codigo_http, total_itens_esperados, total_itens_gravados,
-                    iniciado_em_utc, atualizado_em_utc, motivo_erro
-                ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL)
-                """,
-                (
-                    id_lote,
-                    identificador_feed,
-                    hash_payload,
-                    chave_s3_payload,
-                    EstadoCheckpointLote.RECEBIDO.value,
-                    codigo_http,
-                    agora.isoformat(),
-                    agora.isoformat(),
-                ),
-            )
-        criado = self.obter_lote(id_lote)
-        if criado is None:
-            raise ErroTransicaoCheckpoint(f"Não foi possível inicializar o lote '{id_lote}'.")
-        return criado
+        return self._montar_checkpoint(linha)
 
     def atualizar_estado_lote(
         self,
+        *,
         id_lote: str,
         novo_estado: EstadoCheckpointLote,
         total_itens_esperados: int | None = None,
         total_itens_gravados: int | None = None,
-        motivo_erro: str | None = None,
-        instante_utc: datetime | None = None,
-    ) -> RegistroCheckpointBronze:
+        mensagem_erro: str | None = None,
+    ) -> CheckpointLoteBronze:
+        """Aplica transição validada de estado no checkpoint do lote."""
         atual = self.obter_lote(id_lote)
         if atual is None:
-            raise ErroTransicaoCheckpoint(f"Lote '{id_lote}' inexistente para transição.")
-
-        permitidos = self.TRANSICOES_VALIDAS.get(atual.estado, frozenset())
-        if novo_estado not in permitidos:
             raise ErroTransicaoCheckpoint(
-                f"Transição inválida no lote '{id_lote}': '{atual.estado}' -> '{novo_estado}'."
+                f"Lote Bronze '{id_lote}' não encontrado para transição de estado."
             )
 
-        agora = instante_utc.astimezone(UTC) if instante_utc is not None else datetime.now(tz=UTC)
+        if atual.estado != novo_estado:
+            permitidos = TRANSICOES_PERMITIDAS.get(atual.estado, frozenset())
+            if novo_estado not in permitidos:
+                raise ErroTransicaoCheckpoint(
+                    f"Transição inválida para o lote '{id_lote}': "
+                    f"'{atual.estado.value}' -> '{novo_estado.value}'."
+                )
+
         esperados = (
             total_itens_esperados
             if total_itens_esperados is not None
@@ -207,87 +233,83 @@ class RepositorioCheckpointsBronzeSql:
             if total_itens_gravados is not None
             else atual.total_itens_gravados
         )
+        erro_final = mensagem_erro if mensagem_erro is not None else atual.mensagem_erro
+        agora = obter_utc_agora()
 
         with self._conexao:
             self._conexao.execute(
                 """
-                UPDATE enl_bronze_lotes
+                UPDATE enl_checkpoints_bronze
                 SET estado = ?,
                     total_itens_esperados = ?,
                     total_itens_gravados = ?,
-                    atualizado_em_utc = ?,
-                    motivo_erro = ?
+                    mensagem_erro = ?,
+                    atualizado_em_utc = ?
                 WHERE id_lote = ?
                 """,
                 (
                     novo_estado.value,
                     esperados,
                     gravados,
+                    erro_final,
                     agora.isoformat(),
-                    motivo_erro,
                     id_lote,
                 ),
             )
 
-        atualizado = self.obter_lote(id_lote)
-        if atualizado is None:
-            raise ErroTransicaoCheckpoint(f"Falha ao ler lote atualizado '{id_lote}'.")
-        return atualizado
-
-    def registrar_item_bronze(
-        self,
-        hash_deduplicacao: str,
-        id_lote: str,
-        identificador_feed: str,
-        chave_s3_item: str,
-        publicado_em_utc: datetime,
-        instante_utc: datetime | None = None,
-    ) -> bool:
-        """Registra o item Bronze de forma idempotente; retorna True se inserido agora."""
-        agora = instante_utc.astimezone(UTC) if instante_utc is not None else datetime.now(tz=UTC)
-        with self._conexao:
-            cursor = self._conexao.execute(
-                """
-                INSERT OR IGNORE INTO enl_bronze_itens (
-                    hash_deduplicacao, id_lote, identificador_feed,
-                    chave_s3_item, publicado_em_utc, gravado_em_utc
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    hash_deduplicacao,
-                    id_lote,
-                    identificador_feed,
-                    chave_s3_item,
-                    publicado_em_utc.astimezone(UTC).isoformat(),
-                    agora.isoformat(),
-                ),
-            )
-            return cursor.rowcount == 1
-
-    def verificar_item_registrado(self, hash_deduplicacao: str) -> bool:
-        cursor = self._conexao.execute(
-            "SELECT 1 FROM enl_bronze_itens WHERE hash_deduplicacao = ?",
-            (hash_deduplicacao,),
+        return CheckpointLoteBronze(
+            id_lote=atual.id_lote,
+            identificador_feed=atual.identificador_feed,
+            bucket_destino=atual.bucket_destino,
+            chave_payload_bruto=atual.chave_payload_bruto,
+            sha256_payload=atual.sha256_payload,
+            estado=novo_estado,
+            total_itens_esperados=esperados,
+            total_itens_gravados=gravados,
+            mensagem_erro=erro_final,
+            criado_em_utc=atual.criado_em_utc,
+            atualizado_em_utc=agora,
         )
-        return cursor.fetchone() is not None
 
-    def listar_lotes_incompletos(self) -> tuple[RegistroCheckpointBronze, ...]:
+    def listar_lotes_incompletos(self) -> tuple[CheckpointLoteBronze, ...]:
+        """Lista lotes que ainda não atingiram estado terminal (`CONCLUIDO` ou `QUARENTENA`)."""
         cursor = self._conexao.execute(
             """
-            SELECT id_lote
-            FROM enl_bronze_lotes
-            WHERE estado IN (?, ?, ?)
-            ORDER BY iniciado_em_utc ASC
+            SELECT
+                id_lote,
+                identificador_feed,
+                bucket_destino,
+                chave_payload_bruto,
+                sha256_payload,
+                estado,
+                total_itens_esperados,
+                total_itens_gravados,
+                mensagem_erro,
+                criado_em_utc,
+                atualizado_em_utc
+            FROM enl_checkpoints_bronze
+            WHERE estado NOT IN (?, ?)
+            ORDER BY criado_em_utc ASC
             """,
             (
-                EstadoCheckpointLote.RECEBIDO.value,
-                EstadoCheckpointLote.PAYLOAD_GRAVADO.value,
-                EstadoCheckpointLote.FALHA_PARCIAL.value,
+                EstadoCheckpointLote.CONCLUIDO.value,
+                EstadoCheckpointLote.QUARENTENA.value,
             ),
         )
-        lotes: list[RegistroCheckpointBronze] = []
-        for (id_lote_val,) in cursor.fetchall():
-            lote = self.obter_lote(str(id_lote_val))
-            if lote is not None:
-                lotes.append(lote)
-        return tuple(lotes)
+        return tuple(self._montar_checkpoint(linha) for linha in cursor.fetchall())
+
+    @staticmethod
+    def _montar_checkpoint(linha: tuple[object, ...]) -> CheckpointLoteBronze:
+        return CheckpointLoteBronze(
+            id_lote=str(linha[0]),
+            identificador_feed=str(linha[1]),
+            bucket_destino=str(linha[2]),
+            chave_payload_bruto=str(linha[3]),
+            sha256_payload=str(linha[4]),
+            estado=EstadoCheckpointLote(str(linha[5])),
+            total_itens_esperados=int(str(linha[6])),
+            total_itens_gravados=int(str(linha[7])),
+            mensagem_erro=str(linha[8]) if linha[8] is not None else None,
+            criado_em_utc=datetime.fromisoformat(str(linha[9])),
+            atualizado_em_utc=datetime.fromisoformat(str(linha[10])),
+        )

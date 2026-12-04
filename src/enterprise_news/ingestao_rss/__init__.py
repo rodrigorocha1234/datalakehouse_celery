@@ -1,28 +1,23 @@
-"""Subpacote de ingestão HTTP condicional, rate limiting e parsing XML de feeds RSS."""
+"""Pacote de ingestão RSS: transporte HTTP, rate limit, parser XML e coletor."""
 
-from enterprise_news.ingestao_rss.analisador_xml import (
-    AnalisadorXmlRss,
-    NoticiaRssColetada,
+from enterprise_news.ingestao_rss.analisador_xml import AnalisadorXmlRss
+from enterprise_news.ingestao_rss.coletor_feed import (
+    ColetorFeedRss,
     ResultadoColetaFeed,
 )
-from enterprise_news.ingestao_rss.coletor_feed import ColetorFeedRss
 from enterprise_news.ingestao_rss.limitador_taxa import LimitadorTaxaDominio
 from enterprise_news.ingestao_rss.transporte_http import (
-    CabecalhoCondicionalHttp,
-    ProtocoloTransporteHttp,
     RespostaHttpBruta,
-    TransporteRequestsHttp,
+    TransporteHttpProtocolo,
+    TransporteHttpRequests,
 )
 
-__all__ = [
+__all__: list[str] = [
     "AnalisadorXmlRss",
-    "CabecalhoCondicionalHttp",
     "ColetorFeedRss",
     "LimitadorTaxaDominio",
-    "NoticiaRssColetada",
-    "ProtocoloTransporteHttp",
     "RespostaHttpBruta",
     "ResultadoColetaFeed",
-    "TransporteRequestsHttp",
+    "TransporteHttpProtocolo",
+    "TransporteHttpRequests",
 ]
-

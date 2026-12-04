@@ -1,134 +1,130 @@
-# Arquitetura Completa C4 (C1, C2, C3 e Deployment), Dicionário de Dados, ADRs e Runbooks — Etapa 8
+# Enterprise News Lakehouse — Entrega Final, Arquitetura C4, Data Dictionary e Runbooks
 
-## 1. Diagramas C4 Completos (C1, C2, C3 e Deployment)
+> **Etapa 8 — Testes, Arquitetura e Entrega**  
+> Consolidação arquitetural C4 (C1, C2, C3 e Deployment), ADRs, Data Dictionary, conformidade LGPD, runbooks operacionais, comandos seguros e limitações reais.
 
-### 1.1 C3 — Diagrama de Componentes (`src/enterprise_news/`)
+---
 
-```mermaid
-flowchart TD
-    subgraph PacoteEnterpriseNews["src/enterprise_news/ (Python 3.11 — Sem Any)"]
-        GestaoCfg["gestao_configuracao (YAML Loader & Compose Inspector)"]
-        NucleoDom["nucleo_dominio (Exceções de Domínio)"]
-        IngestaoRss["ingestao_rss (Conditional GET, Rate Limiter, XML Parser)"]
-        PersistenciaOp["persistencia_operacional (Locks SQL, ETag, Deduplicação, DLQ)"]
-        ExecucaoCelery["execucao_celery (Dispatcher Group, Beat, Backoff + Jitter)"]
-        ArmBronze["armazenamento_bronze (S3 Client, Checkpoints, Quarentena, Replay)"]
-        TransfMedallion["transformacao_medallion (PySpark Silver/Gold & Great Expectations)"]
-        CamadaSql["camada_sql (Catálogos Trino, 10 Modelos dbt, Testes e EXPLAIN)"]
-        GovCatalogo["governanca_catalogo (OpenMetadata, Linhagem BFS, 4 Dimensões e LGPD)"]
-        ObsAnalytics["observabilidade_analytics (5 Dashboards Superset, Prometheus, Loki, OTel, 5 Alertas)"]
-        ValEscala["validacao_escala (Simulador 100 Feeds e Validador E2E)"]
-    end
+## 1. Arquitetura C4 Completa
 
-    GestaoCfg --> IngestaoRss
-    GestaoCfg --> ExecucaoCelery
-    ExecucaoCelery --> IngestaoRss
-    ExecucaoCelery --> PersistenciaOp
-    IngestaoRss --> ArmBronze
-    ArmBronze --> TransfMedallion
-    TransfMedallion --> CamadaSql
-    CamadaSql --> GovCatalogo
-    CamadaSql --> ObsAnalytics
-    ValEscala --> ExecucaoCelery
-    ValEscala --> TransfMedallion
-    ValEscala --> CamadaSql
-    ValEscala --> GovCatalogo
-    ValEscala --> ObsAnalytics
-    NucleoDom -.-> GestaoCfg
-    NucleoDom -.-> IngestaoRss
-    NucleoDom -.-> ArmBronze
-    NucleoDom -.-> TransfMedallion
-    NucleoDom -.-> CamadaSql
-    NucleoDom -.-> GovCatalogo
-    NucleoDom -.-> ObsAnalytics
-```
-
-### 1.2 Diagrama de Implantação (Deployment — Rede `news-network` `172.28.50.0/24`)
-
+### 1.1 C1 — Diagrama de Contexto
 ```mermaid
 flowchart LR
-    subgraph HostRaiz["Host Linux (Raiz do Projeto / Bind Mounts ./volumes/enl_*)"]
-        subgraph ProfileFundacao["Profile: enl_fundacao"]
-            Rabbit["enl_rabbitmq (172.28.50.40 | :5673/:15673)"]
-            Postgres["enl_postgres (172.28.50.41 | :5433)"]
-            Storage["enl_storage (172.28.50.42 | :9010/:9011)"]
-        end
-        subgraph ProfileIngestao["Profile: enl_ingestao"]
-            WorkerRss["enl_celery_worker_rss (172.28.50.43)"]
-            BeatRss["enl_celery_beat (172.28.50.44)"]
-        end
-        subgraph ProfileSqlGov["Profiles: enl_sql & enl_governanca"]
-            Trino["enl_trino (172.28.50.45 | :8085)"]
-            OpenMeta["enl_openmetadata (172.28.50.46 | :8585)"]
-        end
-        subgraph ProfileAnalytics["Profile: enl_analytics"]
-            Superset["enl_superset (172.28.50.47 | :8088)"]
-            Loki["enl_loki (172.28.50.48 | :3100)"]
-        end
-    end
+    G1["Feeds RSS do G1\n(1 a 100 feeds configuráveis)"] -->|HTTPS XML/RSS 2.0| ENL["Enterprise News Lakehouse\n(Bronze / Silver / Gold)"]
+    Eng["Engenheiro de Dados / SRE"] -->|YAML, CLI & Runbooks| ENL
+    Analista["Analista de BI / Negócios"] -->|Trino SQL & Superset| ENL
+    Steward["Steward de Dados / DPO"] -->|OpenMetadata & LGPD| ENL
+```
 
-    BeatRss --> Rabbit
-    WorkerRss --> Rabbit
-    WorkerRss --> Postgres
-    WorkerRss --> Storage
-    Trino --> Storage
-    OpenMeta --> Postgres
-    OpenMeta --> Trino
-    Superset --> Postgres
-    Superset --> Trino
+### 1.2 C2 — Diagrama de Containers
+```mermaid
+flowchart TB
+    Beat["enl_celery_beat\nAgendamento por Feed"] --> RMQ["enl_rabbitmq\nvhost: enl_vhost | enl.*"]
+    RMQ --> Worker["enl_celery_worker_rss\nColeta, Retries, Lock & DLQ"]
+    Worker --> PG["enl_postgres\nCheckpoints, Estado & Deduplicação"]
+    Worker --> S3["enl_storage (RustFS S3)\nenl-bronze / enl-silver / enl-gold / enl-quarentena"]
+    S3 --> Medallion["Transformadores Medallion\nBronze → Silver → Gold + Qualidade"]
+    Medallion --> S3
+    S3 --> Trino["enl_trino + dbt Core\n10 Modelos & 5 Data Marts"]
+    Trino --> Superset["enl_superset\n5 Dashboards Analíticos"]
+    Trino --> OM["enl_openmetadata\nCatálogo, Glossário & Lineage"]
+    Worker --> Loki["enl_loki + Prometheus\nLogs Sanitizados, Métricas & Alertas"]
+```
+
+### 1.3 C3 — Diagrama de Componentes (`src/enterprise_news/`)
+```mermaid
+flowchart LR
+    CFG["gestao_configuracao\nYAML + Inspetor Compose"] --> RSS["ingestao_rss\nHTTP, Rate Limit, XML, Coletor"]
+    CFG --> CEL["execucao_celery\nOrquestrador, Retries, Beat, App"]
+    RSS --> CEL
+    CEL --> PG["persistencia_operacional\nMemória, SQLite & Postgres DB-API"]
+    CEL --> BRZ["armazenamento_bronze\nCliente S3, Checkpoints, Replay"]
+    BRZ --> MED["transformacao_medallion\nSilver, Gold, Schemas, Qualidade"]
+    MED --> SQL["camada_sql\nCatálogos Trino & Executor dbt"]
+    SQL --> GOV["governanca_catalogo\nOpenMetadata, Lineage & LGPD"]
+    SQL --> OBS["observabilidade_analytics\nSuperset, Telemetria & 5 Alertas"]
+    OBS --> VAL["validacao_escala\nSimulador 100 Feeds & Validador E2E"]
+```
+
+### 1.4 Deployment — Isolamento Docker Compose e Volumes
+- **Rede**: `news-network` (`172.28.50.0/24`), faixa reservada `172.28.50.40..48` para serviços exclusivos `enl_*` (preservando os 14 serviços legados em `172.28.50.10` e `172.28.50.20..33`).
+- **Timezone**: `TZ=America/Sao_Paulo` em todos os containers `enl_*`; timestamps analíticos persistidos em `UTC`.
+- **Volumes persistentes obrigatórios (todos na raiz do projeto em `./volumes/enl_*`)**:
+  - `./volumes/enl_rabbitmq`, `./volumes/enl_postgres`, `./volumes/enl_storage`
+  - `./volumes/enl_celerybeat`, `./volumes/enl_prometheus_multiproc`
+  - `./volumes/enl_trino`, `./volumes/enl_trino_catalog`
+  - `./volumes/enl_spark_master`, `./volumes/enl_spark_worker`, `./volumes/enl_spark_client`, `./volumes/enl_spark_jobs`
+  - `./volumes/enl_openmetadata`, `./volumes/enl_superset`, `./volumes/enl_loki`
+
+---
+
+## 2. Resumo de ADRs e Trade-offs
+
+| ADR | Decisão | Trade-off Principal |
+|---|---|---|
+| **ADR-001** ([001-formato-parquet-iceberg.md](file:///home/rodrigo/PycharmProjects/datalakehouse_celery/docs/adr/001-formato-parquet-iceberg.md)) | **Parquet particionado** (`dt=YYYY-MM-DD/batch=...`) no S3 sem Iceberg automático | Menor pegada operacional e compatibilidade direta com PySpark/Trino; sem *time travel* nativo, mitigado por replay idempotente desde Bronze |
+| **ADR-002 (Isolamento)** | Serviços exclusivos `enl_*` via Docker Compose `profiles` e filas `enl.*` | Preserva 100% dos serviços legados sem colisão de portas/IPs/dados |
+| **ADR-003 (Semântica de Entrega)** | *At-least-once* com `acks_late=True`, lock por feed e escrita idempotente SHA-256 | Evita perda silenciosa em reinícios de worker ao custo de deduplicação explícita |
+
+---
+
+## 3. Data Dictionary (Bronze / Silver / Gold)
+
+| Camada | Dataset / Tabela | Chave Primária / Natural | Retenção | Descrição |
+|---|---|---|---|---|
+| **Bronze** | `s3://enl-bronze/bronze/g1_rss/.../payload.xml` | `(feed_id, batch_id, sha256)` | 365 dias | Payload RSS bruto original + metadados HTTP/UTC |
+| **Quarentena** | `s3://enl-quarentena/quarentena/...` | `(batch_id, dedup_hash)` | 90 dias | Payloads XML inválidos e registros rejeitados na Silver |
+| **Silver** | `enl_silver.noticias_limpas.silver_noticias_limpas` | `dedup_hash` | 730 dias | Notícias limpas, URL canônica HTTPS, timestamps UTC |
+| **Gold (Dims)** | `dim_source`, `dim_date`, `dim_category`, `dim_language` | `*_key` | 1825 dias | Dimensões conformadas do modelo estrela |
+| **Gold (Fatos)** | `fact_news`, `fact_feed_execution`, `fact_data_quality` | `news_key` / `batch_id` | 1825 dias | Fatos de notícias, execuções de lote e qualidade |
+| **Gold (Marts)** | `mart_volume_diario`, `mart_desempenho_fontes`, `mart_distribuicao_categorias`, `mart_frescor_ingestao`, `mart_qualidade_dados` | `date_key` / `feed_id` / `category_name` / `batch_id` | 1825 dias | 5 Data Marts servidos pelo Trino aos 5 dashboards Superset |
+
+---
+
+## 4. Variáveis de Ambiente e Comandos Seguros
+
+Todas as credenciais permanecem fora do Git (`.env` ignorado; modelo em [.env.example](file:///home/rodrigo/PycharmProjects/datalakehouse_celery/.env.example)):
+- `ENL_RABBITMQ_*`, `ENL_POSTGRES_*`, `ENL_STORAGE_*`, `ENL_TRINO_PORT`, `ENL_OPENMETADATA_*`, `ENL_SUPERSET_*`, `ENL_LOKI_PORT`, `TZ=America/Sao_Paulo`.
+
+### Comandos Seguros de Operação e Validação
+```bash
+# Validar sintaxe do Docker Compose (todos os perfis)
+docker compose --profile '*' config --quiet
+
+# Subir apenas fundação isolada sem afetar serviços legados
+docker compose --profile enl_fundacao up -d
+
+# CLI oficial do Lakehouse
+PYTHONPATH=src .venv/bin/python -m enterprise_news inspecionar-fundacao
+PYTHONPATH=src .venv/bin/python -m enterprise_news simular-escala --feeds 100
+PYTHONPATH=src .venv/bin/python -m enterprise_news validar-e2e
+
+# Qualidade de código e suíte completa de testes
+.venv/bin/ruff check src/ tests/
+.venv/bin/python -m pytest -v
 ```
 
 ---
 
-## 2. ADRs de Trade-offs Arquiteturais
+## 5. Runbooks Operacionais
 
-- **[ADR-001 (Parquet vs. Apache Iceberg)](file:///home/rodrigo/PycharmProjects/datalakehouse_celery/docs/adr/001-formato-parquet-iceberg.md)**: Adoção de Parquet particionado idempotente no Object Storage S3 (`enl-silver` e `enl-gold`), evitando acoplamento a metastore externo pesado e mantendo schemas compatíveis com Trino.
-- **ADR-002 (Orquestração Celery + RabbitMQ com Semântica `group` por Feed vs. `chord`)**:
-  - *Decisão*: Despachar cada feed RSS elegível como uma tarefa independente em grupo (`enl.rss.coletar_feed_individual` na fila `enl.rss.ingestion`) com lock exclusivo por `feed_id` no PostgreSQL operacional e backoff exponencial com jitter.
-  - *Trade-off*: Evita que um único feed lento ou indisponível bloqueie os outros 99 feeds (o que ocorreria em um `chord` síncrono global).
-- **ADR-003 (Isolamento por Profiles e Bind Mounts `./volumes/enl_*`)**:
-  - *Decisão*: Preservar 100% dos 14 serviços legados do `docker-compose.yaml` e isolar os 9 serviços exclusivos do Enterprise News Lakehouse em profiles (`enl_fundacao`, `enl_ingestao`, `enl_sql`, `enl_governanca`, `enl_analytics`) com diretórios persistentes exclusivamente em `./volumes/enl_*`.
-
----
-
-## 3. Dicionário de Dados (Data Dictionary — Silver, Dimensões, Fatos e 5 Marts Gold)
-
-| Camada / Tabela | Chave Primária | Colunas Principais | Descrição |
-|---|---|---|---|
-| `silver_noticias_limpas` | `dedup_hash` | `batch_id`, `feed_id`, `guid`, `title`, `canonical_url`, `summary`, `primary_category`, `language_code`, `published_at_utc`, `collected_at_utc`, `processed_at_utc` | Notícias limpas, URLs HTTPS sem UTM e timestamps UTC |
-| `dim_source` | `source_key` | `feed_id`, `source_domain` | Dimensão de fontes RSS G1 |
-| `dim_date` | `date_key` | `full_date_iso`, `year`, `month`, `day`, `day_of_week` | Dimensão calendário UTC (`YYYYMMDD`) |
-| `dim_category` | `category_key` | `category_name` | Dimensão de editorias/categorias |
-| `dim_language` | `language_key` | `language_code` | Dimensão de idioma (`pt-BR`) |
-| `fact_news` | `news_key` | `source_key`, `date_key`, `category_key`, `language_key`, `batch_id`, `title`, `canonical_url`, `published_at_utc`, `collected_at_utc`, `ingestion_lag_seconds` | Fato granular de notícias publicadas |
-| `fact_feed_execution` | `execution_key` | `source_key`, `date_key`, `batch_id`, `records_read_bronze`, `records_accepted_silver`, `records_Deduplicated`, `records_quarantined`, `executed_at_utc` | Fato operacional de execução por lote |
-| `fact_data_quality` | `quality_run_key` | `batch_id`, `date_key`, `total_expectations`, `passed_expectations`, `failed_expectations`, `pass_rate`, `evaluated_at_utc` | Fato de auditoria Great Expectations |
-| `mart_volume_diario` | `date_key` | `full_date_iso`, `total_news`, `distinct_sources`, `distinct_categories` | Mart 1 — Dashboard *News Overview* |
-| `mart_desempenho_fontes` | `feed_id` | `total_batches`, `total_accepted_news`, `total_quarantined`, `total_deduplicated`, `acceptance_rate` | Mart 2 — Dashboard *RSS Monitoring* |
-| `mart_distribuicao_categorias` | `category_name` | `total_news`, `percentage_share` | Mart 3 — Dashboard *News Analytics* |
-| `mart_frescor_ingestao` | `feed_id` | `latest_published_at_utc`, `latest_collected_at_utc`, `avg_ingestion_lag_seconds`, `max_ingestion_lag_seconds` | Mart 4 — Dashboard *Lakehouse Operations* |
-| `mart_qualidade_dados` | `batch_id` | `pass_rate`, `total_valid_records`, `total_quarantined_records`, `quality_status` | Mart 5 — Dashboard *Data Quality* |
+1. **Feed em DLQ (`enl.ops.dlq`)**:
+   - Inspecionar motivo em `enl_registros_dlq` (HTTP 503, timeout, XML inválido).
+   - Validar disponibilidade da URL HTTPS do feed; corrigir configuração em `config/g1_rss.yaml` se necessário e reexecutar tarefa individual.
+2. **Falha Parcial / Worker Reiniciado na Camada Bronze**:
+   - Consultar `RepositorioCheckpointsBronzeSql.listar_lotes_incompletos()`.
+   - Executar `ServicoCamadaBronze.reprocessar_lote_desde_bronze(id_lote)` — itens já gravados são ignorados por idempotência SHA-256.
+3. **Schema Drift Detectado (`ErroDerivaSchema`)**:
+   - Verificar campos ausentes ou inesperados no payload Bronze em `enl-bronze`.
+   - Atualizar contrato em `config/camadas_medallion.yaml` e reprocessar o lote desde Bronze.
+4. **Qualidade Degradada ou Alerta Disparado**:
+   - Consultar `mart_qualidade_dados` e `s3://enl-quarentena/quarentena/silver_rejeitados/`.
+   - Corrigir causa raiz (fonte RSS ou regra Silver) e revalidar via `AvaliadorGovernancaQualidadeLgpd`.
+5. **Suspeita de Exposição PII / LGPD**:
+   - `AvaliadorGovernancaQualidadeLgpd` e `GerenciadorDashboardsSuperset` bloqueiam automaticamente campos PII (`cpf`, `rg`, `email_pessoal`, etc.). Caso acionado, expurgar objeto em quarentena e revisar mapeamento de campos.
 
 ---
 
-## 4. Runbooks Operacionais
-
-### Runbook 1 — Subida Segura dos Serviços Exclusivos (`enl_*`)
-1. Copiar `.env.example` para `.env` e definir senhas fortes para `ENL_RABBITMQ_PASSWORD`, `ENL_POSTGRES_PASSWORD`, `ENL_STORAGE_ACCESS_KEY` e `ENL_STORAGE_SECRET_KEY`.
-2. Validar sintaxe do Compose:
-   ```bash
-   docker compose --profile enl_fundacao --profile enl_ingestao --profile enl_sql --profile enl_governanca --profile enl_analytics config
-   ```
-3. Subir fundação e aguardar healthchecks:
-   ```bash
-   docker compose --profile enl_fundacao up -d
-   ```
-
-### Runbook 2 — Reprocessamento (Replay) de Lote Bronze Parcial ou Falho
-1. Identificar lotes no estado `FALHA_PARCIAL` ou `PAYLOAD_GRAVADO` via `RepositorioCheckpointsBronzeSql.listar_lotes_incompletos()`.
-2. Acionar `ServicoCamadaBronze.reprocessar_lote_desde_bronze(id_lote)` — o serviço lerá o XML bruto já salvo no bucket `enl-bronze` e gravará apenas os itens faltantes de forma idempotente.
-
-### Runbook 3 — Tratamento de Alertas e Dead Letter Queue (`enl.ops.dlq`)
-1. **Alerta `ENL_ALERT_03_FEEDS_FALHOS`**: Consultar `RepositorioOperacionalSql.listar_registros_dlq()` para inspecionar o `motivo_erro` (ex.: `HTTP 502/503` ou mudança de URL no G1).
-2. **Alerta `ENL_ALERT_05_QUALIDADE_DEGRADADA`**: Inspecionar os arquivos Parquet em `s3://enl-quarentena/quarentena/silver_rejeitados/` para verificar a coluna `regra_violada` e `motivo_quarentena`.
-
+## 6. Limitações Reais Conhecidas
+- A validação de escala com 100 feeds e a validação E2E utilizam fixtures RSS controladas e adaptadores em memória/SQLite para execução determinística em CI sem depender de internet externa ou subida simultânea de todos os containers pesados (OpenMetadata/Superset).
+- O ambiente virtual `.venv` local possui `pytest`, `ruff`, `PyYAML`, `requests` e `prometheus_client`; a execução distribuída live contra containers `enl_*` requer instalação das dependências opcionais (`celery`, `boto3`, `psycopg`, `mypy`) e ativação dos respectivos `profiles` no Docker Compose.

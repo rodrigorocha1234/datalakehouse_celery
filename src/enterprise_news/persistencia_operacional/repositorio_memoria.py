@@ -1,145 +1,86 @@
-"""Implementação em memória do repositório operacional para testes rápidos."""
+"""Implementação em memória do repositório operacional para testes e simulação."""
 
-from collections.abc import Sequence
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+import time
+from collections.abc import Callable
 from typing import final
 
-from enterprise_news.ingestao_rss.analisador_xml import NoticiaRssColetada
 from enterprise_news.persistencia_operacional.modelos_operacionais import (
-    EstadoOperacionalFeed,
-    RegistroMensagemDlq,
-    StatusExecucaoFeed,
+    EstadoHttpFeed,
+    NoticiaRssExtraida,
+    RegistroDlqFeed,
+    RegistroExecucaoFeed,
 )
 
 
 @final
 class RepositorioOperacionalMemoria:
-    """Implementação em memória para testes unitários rápidos e determinísticos."""
+    """Repositório operacional em memória com locks temporizados e deduplicação."""
 
-    def __init__(self) -> None:
-        self._estados: dict[str, EstadoOperacionalFeed] = {}
-        self._hashes_conhecidos: set[str] = set()
-        self._registros_dlq: list[RegistroMensagemDlq] = []
+    def __init__(
+        self,
+        relogio_monotonico: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._relogio = relogio_monotonico
+        self._estados_http: dict[str, EstadoHttpFeed] = {}
+        self._bloqueios_ate: dict[str, float] = {}
+        self._chaves_por_feed: dict[str, set[str]] = {}
+        self._execucoes: list[RegistroExecucaoFeed] = []
+        self._registros_dlq: list[RegistroDlqFeed] = []
+
+    def obter_estado_http(self, identificador_feed: str) -> EstadoHttpFeed | None:
+        """Retorna o estado condicional HTTP salvo para o feed."""
+        return self._estados_http.get(identificador_feed)
+
+    def salvar_estado_http(self, estado: EstadoHttpFeed) -> None:
+        """Salva ou atualiza o estado condicional HTTP do feed."""
+        self._estados_http[estado.identificador_feed] = estado
 
     def adquirir_bloqueio_feed(
         self,
         identificador_feed: str,
         duracao_segundos: int,
-        instante_utc: datetime | None = None,
     ) -> bool:
-        agora = (
-            instante_utc.astimezone(UTC)
-            if instante_utc is not None
-            else datetime.now(tz=UTC)
-        )
-        atual = self._estados.get(
-            identificador_feed,
-            EstadoOperacionalFeed(identificador_feed=identificador_feed),
-        )
-        if atual.bloqueado_ate_utc is not None and atual.bloqueado_ate_utc > agora:
+        """Tenta adquirir lock exclusivo para o feed; retorna False se ativo."""
+        agora = self._relogio()
+        expira_em = self._bloqueios_ate.get(identificador_feed)
+        if expira_em is not None and expira_em > agora:
             return False
-
-        self._estados[identificador_feed] = replace(
-            atual,
-            bloqueado_ate_utc=agora + timedelta(seconds=duracao_segundos),
-            ultimo_status=StatusExecucaoFeed.EM_EXECUCAO,
-        )
+        self._bloqueios_ate[identificador_feed] = agora + float(duracao_segundos)
         return True
 
     def liberar_bloqueio_feed(self, identificador_feed: str) -> None:
-        atual = self._estados.get(identificador_feed)
-        if atual is not None:
-            self._estados[identificador_feed] = replace(atual, bloqueado_ate_utc=None)
+        """Libera o bloqueio ativo do feed."""
+        self._bloqueios_ate.pop(identificador_feed, None)
 
-    def obter_estado_feed(self, identificador_feed: str) -> EstadoOperacionalFeed:
-        return self._estados.get(
-            identificador_feed,
-            EstadoOperacionalFeed(identificador_feed=identificador_feed),
-        )
-
-    def registrar_sucesso_coleta(
+    def registrar_noticias(
         self,
         identificador_feed: str,
-        noticias_novas: Sequence[NoticiaRssColetada],
-        duplicadas_intra_feed: int,
-        novo_etag: str | None,
-        nova_ultima_modificacao: str | None,
-        nao_modificado_304: bool = False,
-        instante_utc: datetime | None = None,
+        noticias: tuple[NoticiaRssExtraida, ...],
     ) -> tuple[int, int]:
-        agora = (
-            instante_utc.astimezone(UTC)
-            if instante_utc is not None
-            else datetime.now(tz=UTC)
-        )
-        atual = self.obter_estado_feed(identificador_feed)
-
+        """Deduplica e contabiliza notícias inseridas vs. duplicadas para o feed."""
+        conhecidas = self._chaves_por_feed.setdefault(identificador_feed, set())
         inseridas = 0
-        duplicadas_historico = 0
-        for noticia in noticias_novas:
-            if noticia.hash_deduplicacao in self._hashes_conhecidos:
-                duplicadas_historico += 1
+        duplicadas = 0
+        for noticia in noticias:
+            if noticia.chave_deduplicacao in conhecidas:
+                duplicadas += 1
             else:
-                self._hashes_conhecidos.add(noticia.hash_deduplicacao)
+                conhecidas.add(noticia.chave_deduplicacao)
                 inseridas += 1
+        return inseridas, duplicadas
 
-        duplicadas_ciclo = duplicadas_intra_feed + duplicadas_historico
-        novo_status = (
-            StatusExecucaoFeed.NAO_MODIFICADO_304
-            if nao_modificado_304
-            else StatusExecucaoFeed.SUCESSO
-        )
+    def registrar_execucao(self, registro: RegistroExecucaoFeed) -> None:
+        """Armazena um registro de execução do feed."""
+        self._execucoes.append(registro)
 
-        self._estados[identificador_feed] = replace(
-            atual,
-            etag=novo_etag if novo_etag is not None else atual.etag,
-            ultima_modificacao=(
-                nova_ultima_modificacao
-                if nova_ultima_modificacao is not None
-                else atual.ultima_modificacao
-            ),
-            bloqueado_ate_utc=None,
-            ultimo_status=novo_status,
-            ultima_execucao_utc=agora,
-            total_coletados=atual.total_coletados + inseridas,
-            total_duplicados=atual.total_duplicados + duplicadas_ciclo,
-            ultimo_erro=None,
-        )
-        return inseridas, duplicadas_ciclo
-
-    def registrar_falha_coleta(
-        self,
-        identificador_feed: str,
-        motivo_erro: str,
-        enviado_dlq: bool = False,
-        instante_utc: datetime | None = None,
-    ) -> EstadoOperacionalFeed:
-        agora = (
-            instante_utc.astimezone(UTC)
-            if instante_utc is not None
-            else datetime.now(tz=UTC)
-        )
-        atual = self.obter_estado_feed(identificador_feed)
-        status = (
-            StatusExecucaoFeed.ENVIADO_DLQ
-            if enviado_dlq
-            else StatusExecucaoFeed.FALHA_TRANSITORIA
-        )
-        novo_estado = replace(
-            atual,
-            bloqueado_ate_utc=None,
-            ultimo_status=status,
-            ultima_execucao_utc=agora,
-            total_falhas=atual.total_falhas + 1,
-            ultimo_erro=motivo_erro,
-        )
-        self._estados[identificador_feed] = novo_estado
-        return novo_estado
-
-    def registrar_envio_dlq(self, registro: RegistroMensagemDlq) -> None:
+    def registrar_dlq(self, registro: RegistroDlqFeed) -> None:
+        """Armazena um registro de encaminhamento à DLQ."""
         self._registros_dlq.append(registro)
 
-    def listar_registros_dlq(self) -> tuple[RegistroMensagemDlq, ...]:
+    def listar_registros_dlq(self) -> tuple[RegistroDlqFeed, ...]:
+        """Retorna todos os registros encaminhados à DLQ."""
         return tuple(self._registros_dlq)
 
+    def listar_execucoes(self) -> tuple[RegistroExecucaoFeed, ...]:
+        """Retorna o histórico completo de execuções."""
+        return tuple(self._execucoes)

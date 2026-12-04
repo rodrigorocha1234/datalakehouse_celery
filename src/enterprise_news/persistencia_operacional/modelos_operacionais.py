@@ -1,113 +1,128 @@
-"""Modelos e contrato de persistência operacional para feeds RSS e DLQ."""
+"""Modelos e protocolos da camada de persistência operacional de ingestão RSS."""
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol, final, runtime_checkable
 
-from enterprise_news.ingestao_rss.analisador_xml import NoticiaRssColetada
-from enterprise_news.ingestao_rss.transporte_http import CabecalhoCondicionalHttp
+
+def obter_utc_agora() -> datetime:
+    """Retorna o timestamp atual em UTC com informação de fuso horário."""
+    return datetime.now(UTC)
 
 
 class StatusExecucaoFeed(StrEnum):
-    """Estados operacionais de execução de um feed RSS."""
+    """Estados operacionais de uma execução de tarefa de feed RSS."""
 
-    OCIOSO = "OCIOSO"
-    EM_EXECUCAO = "EM_EXECUCAO"
-    SUCESSO = "SUCESSO"
-    NAO_MODIFICADO_304 = "NAO_MODIFICADO_304"
-    FALHA_TRANSITORIA = "FALHA_TRANSITORIA"
-    ENVIADO_DLQ = "ENVIADO_DLQ"
-
-
-@final
-@dataclass(frozen=True)
-class EstadoOperacionalFeed:
-    """Registro operacional do estado de ingestão de um feed."""
-
-    identificador_feed: str
-    etag: str | None = None
-    ultima_modificacao: str | None = None
-    bloqueado_ate_utc: datetime | None = None
-    ultimo_status: StatusExecucaoFeed = StatusExecucaoFeed.OCIOSO
-    ultima_execucao_utc: datetime | None = None
-    total_coletados: int = 0
-    total_duplicados: int = 0
-    total_falhas: int = 0
-    ultimo_erro: str | None = None
-
-    def obter_cabecalho_condicional(self) -> CabecalhoCondicionalHttp:
-        """Retorna os metadados de ETag e Last-Modified armazenados para o feed."""
-        return CabecalhoCondicionalHttp(
-            etag=self.etag,
-            ultima_modificacao=self.ultima_modificacao,
-        )
+    SUCESSO = "sucesso"
+    NAO_MODIFICADO_304 = "nao_modificado_304"
+    FALHA_TRANSITORIA = "falha_transitoria"
+    ENVIADO_DLQ = "enviado_dlq"
+    BLOQUEADO_CONCORRENCIA = "bloqueado_concorrencia"
 
 
 @final
 @dataclass(frozen=True)
-class RegistroMensagemDlq:
-    """Registro auditável de falha exaurida encaminhada para a Dead Letter Queue."""
+class NoticiaRssExtraida:
+    """Representação tipada de um item extraído exclusivamente do XML RSS."""
 
     identificador_feed: str
-    fila_origem: str
+    chave_deduplicacao: str
+    guid: str | None
+    titulo: str
+    link: str
+    resumo: str
+    categoria: str
+    publicado_em_utc: datetime | None
+    coletado_em_utc: datetime = field(default_factory=obter_utc_agora)
+
+
+@final
+@dataclass(frozen=True)
+class EstadoHttpFeed:
+    """Estado de cache condicional (ETag / Last-Modified) por feed RSS."""
+
+    identificador_feed: str
+    etag: str | None
+    ultimo_modificado: str | None
+    atualizado_em_utc: datetime = field(default_factory=obter_utc_agora)
+
+
+@final
+@dataclass(frozen=True)
+class RegistroDlqFeed:
+    """Registro de evento encaminhado para Dead Letter Queue (enl.ops.dlq)."""
+
+    identificador_feed: str
     fila_dlq: str
     exchange_dlx: str
+    motivo: str
     tentativas_executadas: int
-    motivo_erro: str
-    registrado_em_utc: datetime
+    codigo_http: int | None
+    registrado_em_utc: datetime = field(default_factory=obter_utc_agora)
+
+
+@final
+@dataclass(frozen=True)
+class RegistroExecucaoFeed:
+    """Resumo auditável da execução de uma tarefa individual de ingestão de feed."""
+
+    identificador_feed: str
+    status: StatusExecucaoFeed
+    codigo_http: int | None
+    noticias_inseridas: int
+    noticias_duplicadas: int
+    tentativas_executadas: int
+    atrasos_retentativa_segundos: tuple[float, ...]
+    encaminhado_dlq: bool
+    mensagem_erro: str | None = None
+    executado_em_utc: datetime = field(default_factory=obter_utc_agora)
 
 
 @runtime_checkable
-class ProtocoloRepositorioOperacional(Protocol):
-    """Contrato para persistência operacional (PostgreSQL / SQLite) de ingestão RSS."""
+class RepositorioOperacionalProtocolo(Protocol):
+    """Contrato de persistência operacional para estado HTTP, locks, deduplicação e DLQ."""
+
+    def obter_estado_http(self, identificador_feed: str) -> EstadoHttpFeed | None:
+        """Retorna o estado condicional HTTP salvo para o feed, se existir."""
+        ...
+
+    def salvar_estado_http(self, estado: EstadoHttpFeed) -> None:
+        """Persiste ou atualiza ETag e Last-Modified de um feed."""
+        ...
 
     def adquirir_bloqueio_feed(
         self,
         identificador_feed: str,
         duracao_segundos: int,
-        instante_utc: datetime | None = None,
     ) -> bool:
-        """Adquire lock exclusivo por feed caso não haja execução ativa no momento."""
+        """Adquire lock exclusivo por feed; retorna False se já houver lock ativo."""
         ...
 
     def liberar_bloqueio_feed(self, identificador_feed: str) -> None:
-        """Libera o lock exclusivo do feed."""
+        """Libera o lock exclusivo do feed após o término da tarefa."""
         ...
 
-    def obter_estado_feed(self, identificador_feed: str) -> EstadoOperacionalFeed:
-        """Recupera o estado operacional atual do feed."""
-        ...
-
-    def registrar_sucesso_coleta(
+    def registrar_noticias(
         self,
         identificador_feed: str,
-        noticias_novas: Sequence[NoticiaRssColetada],
-        duplicadas_intra_feed: int,
-        novo_etag: str | None,
-        nova_ultima_modificacao: str | None,
-        nao_modificado_304: bool = False,
-        instante_utc: datetime | None = None,
+        noticias: tuple[NoticiaRssExtraida, ...],
     ) -> tuple[int, int]:
-        """Persiste metadados e hashes deduplicados, retornando (inseridas, duplicadas_total)."""
+        """Registra notícias deduplicadas e retorna `(inseridas, duplicadas)`."""
         ...
 
-    def registrar_falha_coleta(
-        self,
-        identificador_feed: str,
-        motivo_erro: str,
-        enviado_dlq: bool = False,
-        instante_utc: datetime | None = None,
-    ) -> EstadoOperacionalFeed:
-        """Registra falha transitória ou terminal e libera o lock do feed."""
+    def registrar_execucao(self, registro: RegistroExecucaoFeed) -> None:
+        """Armazena o histórico auditável de uma execução de feed."""
         ...
 
-    def registrar_envio_dlq(self, registro: RegistroMensagemDlq) -> None:
-        """Armazena registro auditável na Dead Letter Queue operacional."""
+    def registrar_dlq(self, registro: RegistroDlqFeed) -> None:
+        """Registra um evento de falha exaurida encaminhado à DLQ."""
         ...
 
-    def listar_registros_dlq(self) -> tuple[RegistroMensagemDlq, ...]:
-        """Retorna todos os registros encaminhados para a DLQ."""
+    def listar_registros_dlq(self) -> tuple[RegistroDlqFeed, ...]:
+        """Lista todos os registros encaminhados à DLQ."""
         ...
 
+    def listar_execucoes(self) -> tuple[RegistroExecucaoFeed, ...]:
+        """Lista todas as execuções registradas no repositório operacional."""
+        ...

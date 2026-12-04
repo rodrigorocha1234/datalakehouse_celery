@@ -1,72 +1,40 @@
-"""Inspeção e validação estrutural do Docker Compose e volumes do projeto."""
+"""Inspetor de Docker Compose e volumes persistentes do Enterprise News Lakehouse."""
 
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import final
+from typing import ClassVar, final
 
 from enterprise_news.gestao_configuracao.carregador_yaml import CarregadorConfiguracao
 from enterprise_news.gestao_configuracao.validadores_yaml import (
     MapaYaml,
     ValorYaml,
-    garantir_mapa,
+    obter_mapa_obrigatorio,
 )
-from enterprise_news.nucleo_dominio.excecoes_dominio import ErroValidacaoConfiguracao
-
-
-def _extrair_ambiente_servico(bloco_servico: MapaYaml, nome_servico: str) -> dict[str, str]:
-    ambiente_bruto = bloco_servico.get("environment")
-    if ambiente_bruto is None:
-        return {}
-    if isinstance(ambiente_bruto, Mapping):
-        resultado: dict[str, str] = {}
-        for chave, valor in ambiente_bruto.items():
-            if isinstance(chave, str) and valor is not None:
-                resultado[chave] = str(valor)
-        return resultado
-    if isinstance(ambiente_bruto, Sequence) and not isinstance(ambiente_bruto, (str, bytes)):
-        resultado_lista: dict[str, str] = {}
-        for item in ambiente_bruto:
-            if isinstance(item, str) and "=" in item:
-                chave, valor = item.split("=", 1)
-                resultado_lista[chave.strip()] = valor.strip()
-        return resultado_lista
-    raise ErroValidacaoConfiguracao(
-        f"Formato de 'environment' inválido no serviço '{nome_servico}'."
-    )
-
-
-def _extrair_volumes_servico(bloco_servico: MapaYaml) -> tuple[str, ...]:
-    volumes_brutos: ValorYaml = bloco_servico.get("volumes")
-    if volumes_brutos is None:
-        return ()
-    if not isinstance(volumes_brutos, Sequence) or isinstance(volumes_brutos, (str, bytes)):
-        raise ErroValidacaoConfiguracao("O campo 'volumes' de um serviço deve ser uma lista.")
-    montagens: list[str] = []
-    for item in volumes_brutos:
-        if isinstance(item, str):
-            montagens.append(item)
-    return tuple(montagens)
+from enterprise_news.nucleo_dominio.excecoes_dominio import (
+    ErroInspecaoInfraestrutura,
+    ErroValidacaoConfiguracao,
+)
 
 
 @final
 @dataclass(frozen=True)
-class ServicoComposeInspecionado:
-    """Resumo estrutural de um serviço declarado no Docker Compose."""
+class ServicoCompose:
+    """Resumo tipado de um serviço declarado no Docker Compose."""
 
     nome: str
-    imagem_ou_build: str
+    imagem: str
+    perfis: tuple[str, ...]
+    portas: tuple[str, ...]
+    volumes: tuple[str, ...]
     fuso_horario: str | None
-    montagens_bind: tuple[str, ...]
     possui_healthcheck: bool
-    exclusivo_enl: bool
 
 
 @final
 class InspetorInfraestrutura:
-    """Inspeciona e valida as regras arquiteturais da Etapa 1 no Docker Compose."""
+    """Inspeciona o Docker Compose para garantir isolamento e preservação de legado."""
 
-    SERVICOS_LEGADOS_PRESERVADOS: tuple[str, ...] = (
+    SERVICOS_LEGADOS_PRESERVADOS: ClassVar[tuple[str, ...]] = (
         "rabbitmq",
         "storage",
         "app",
@@ -83,7 +51,7 @@ class InspetorInfraestrutura:
         "pyspark",
     )
 
-    SERVICOS_EXCLUSIVOS_ENL_FUNDACAO: tuple[str, ...] = (
+    SERVICOS_EXCLUSIVOS_ENL_FUNDACAO: ClassVar[tuple[str, ...]] = (
         "enl_rabbitmq",
         "enl_postgres",
         "enl_storage",
@@ -93,88 +61,142 @@ class InspetorInfraestrutura:
         self._caminho_compose = caminho_compose
         self._diretorio_raiz = diretorio_raiz.resolve()
 
-    def inspecionar_servicos(self) -> tuple[ServicoComposeInspecionado, ...]:
-        """Lê o docker-compose.yaml e retorna os metadados de todos os serviços."""
-        mapa_compose = CarregadorConfiguracao.carregar_mapa_yaml(self._caminho_compose)
-        servicos_brutos = garantir_mapa(mapa_compose.get("services"), "services")
-        inspecionados: list[ServicoComposeInspecionado] = []
+    @property
+    def caminho_compose(self) -> Path:
+        """Caminho do arquivo Docker Compose inspecionado."""
+        return self._caminho_compose
 
-        for nome_servico, definicao_bruta in servicos_brutos.items():
-            bloco = garantir_mapa(definicao_bruta, f"services.{nome_servico}")
-            imagem = bloco.get("image")
-            imagem_ou_build = str(imagem) if isinstance(imagem, str) else "build_local"
-            ambiente = _extrair_ambiente_servico(bloco, nome_servico)
-            montagens = _extrair_volumes_servico(bloco)
-            possui_hc = isinstance(bloco.get("healthcheck"), Mapping)
+    @property
+    def diretorio_raiz(self) -> Path:
+        """Diretório raiz resolvido do projeto."""
+        return self._diretorio_raiz
 
-            inspecionados.append(
-                ServicoComposeInspecionado(
-                    nome=nome_servico,
-                    imagem_ou_build=imagem_ou_build,
-                    fuso_horario=ambiente.get("TZ"),
-                    montagens_bind=montagens,
-                    possui_healthcheck=possui_hc,
-                    exclusivo_enl=nome_servico.startswith("enl_"),
+    def listar_servicos(self) -> tuple[ServicoCompose, ...]:
+        """Carrega e converte todos os serviços declarados no Docker Compose."""
+        documento = CarregadorConfiguracao.carregar_mapa_yaml(self._caminho_compose)
+        servicos_brutos = obter_mapa_obrigatorio(documento, "services", "compose")
+
+        servicos: list[ServicoCompose] = []
+        for nome_servico, definicao in servicos_brutos.items():
+            if not isinstance(definicao, dict):
+                raise ErroInspecaoInfraestrutura(
+                    f"Definição do serviço '{nome_servico}' no Compose não é um mapeamento."
                 )
-            )
-        return tuple(inspecionados)
+            servicos.append(self._converter_servico(nome_servico, definicao))
 
-    def validar_isolamento_compose(self) -> tuple[ServicoComposeInspecionado, ...]:
-        """Valida preservação de serviços legados e conformidade dos serviços enl_*."""
-        servicos = self.inspecionar_servicos()
-        mapa_por_nome = {servico.nome: servico for servico in servicos}
+        return tuple(servicos)
 
-        ausentes_legados = [
-            nome for nome in self.SERVICOS_LEGADOS_PRESERVADOS if nome not in mapa_por_nome
+    def validar_isolamento_compose(self) -> tuple[ServicoCompose, ...]:
+        """Valida preservação do legado, isolamento dos serviços `enl_*` e bind mounts."""
+        servicos = self.listar_servicos()
+        mapa_servicos = {servico.nome: servico for servico in servicos}
+
+        legados_ausentes = [
+            nome for nome in self.SERVICOS_LEGADOS_PRESERVADOS if nome not in mapa_servicos
         ]
-        if ausentes_legados:
-            raise ErroValidacaoConfiguracao(
-                "Serviços existentes foram removidos indevidamente do Compose: "
-                f"{', '.join(ausentes_legados)}."
+        if legados_ausentes:
+            raise ErroInspecaoInfraestrutura(
+                f"Serviços legados ausentes no Compose: {', '.join(legados_ausentes)}."
             )
 
-        ausentes_enl = [
-            nome for nome in self.SERVICOS_EXCLUSIVOS_ENL_FUNDACAO if nome not in mapa_por_nome
+        exclusivos_ausentes = [
+            nome
+            for nome in self.SERVICOS_EXCLUSIVOS_ENL_FUNDACAO
+            if nome not in mapa_servicos
         ]
-        if ausentes_enl:
-            raise ErroValidacaoConfiguracao(
-                "Serviços exclusivos obrigatórios da fundação ausentes no Compose: "
-                f"{', '.join(ausentes_enl)}."
+        if exclusivos_ausentes:
+            raise ErroInspecaoInfraestrutura(
+                "Serviços exclusivos enl_fundacao ausentes no Compose: "
+                f"{', '.join(exclusivos_ausentes)}."
             )
 
         for servico in servicos:
-            if not servico.exclusivo_enl:
+            if not servico.nome.startswith("enl_"):
                 continue
-            if servico.fuso_horario != "America/Sao_Paulo":
-                raise ErroValidacaoConfiguracao(
-                    f"Serviço '{servico.nome}' deve definir TZ=America/Sao_Paulo."
-                )
-            if not servico.possui_healthcheck:
-                raise ErroValidacaoConfiguracao(
-                    f"Serviço exclusivo '{servico.nome}' deve possuir healthcheck configurado."
-                )
-            for montagem in servico.montagens_bind:
-                origem_host = montagem.split(":", 1)[0]
-                if not origem_host.startswith("./volumes/enl_"):
-                    raise ErroValidacaoConfiguracao(
-                        f"Bind mount '{montagem}' do serviço '{servico.nome}' deve residir em "
-                        "'./volumes/enl_*' na raiz do projeto."
-                    )
+            self._validar_regras_servico_enl(servico)
 
         return servicos
 
     def garantir_diretorios_volumes(
-        self, diretorios_relativos: Sequence[str]
+        self,
+        caminhos_relativos: tuple[str, ...],
     ) -> tuple[Path, ...]:
-        """Garante a existência física dos diretórios ./volumes/enl_* na raiz do projeto."""
-        criados: list[Path] = []
-        for caminho_relativo in diretorios_relativos:
-            if not caminho_relativo.startswith("./volumes/enl_"):
-                raise ErroValidacaoConfiguracao(
-                    f"Diretório '{caminho_relativo}' fora do padrão './volumes/enl_*'."
-                )
-            destino = (self._diretorio_raiz / caminho_relativo).resolve()
-            destino.mkdir(parents=True, exist_ok=True)
-            criados.append(destino)
-        return tuple(criados)
+        """Cria e valida diretórios de volumes persistentes sob `<raiz>/volumes/enl_*`."""
+        pasta_volumes = (self._diretorio_raiz / "volumes").resolve()
+        pasta_volumes.mkdir(parents=True, exist_ok=True)
 
+        diretorios_criados: list[Path] = []
+        for caminho_bruto in caminhos_relativos:
+            candidato = Path(caminho_bruto)
+            if candidato.is_absolute():
+                raise ErroValidacaoConfiguracao(
+                    f"Volume '{caminho_bruto}' deve ser relativo à raiz do projeto."
+                )
+            destino = (self._diretorio_raiz / candidato).resolve()
+            if destino.parent != pasta_volumes or not destino.name.startswith("enl_"):
+                raise ErroValidacaoConfiguracao(
+                    f"Volume '{caminho_bruto}' deve ficar em './volumes/enl_*' na raiz do projeto."
+                )
+            destino.mkdir(parents=True, exist_ok=True)
+            diretorios_criados.append(destino)
+
+        return tuple(diretorios_criados)
+
+    def _validar_regras_servico_enl(self, servico: ServicoCompose) -> None:
+        if servico.fuso_horario != "America/Sao_Paulo":
+            raise ErroInspecaoInfraestrutura(
+                f"Serviço '{servico.nome}' deve definir TZ=America/Sao_Paulo."
+            )
+        if not servico.possui_healthcheck:
+            raise ErroInspecaoInfraestrutura(
+                f"Serviço '{servico.nome}' deve declarar healthcheck."
+            )
+        for especificacao_volume in servico.volumes:
+            origem_host = especificacao_volume.split(":", maxsplit=1)[0]
+            if not origem_host.startswith("./volumes/enl_"):
+                raise ErroInspecaoInfraestrutura(
+                    f"Serviço '{servico.nome}' utiliza volume fora do padrão './volumes/enl_*': "
+                    f"'{especificacao_volume}'."
+                )
+
+    @classmethod
+    def _converter_servico(
+        cls,
+        nome_servico: str,
+        definicao: MapaYaml,
+    ) -> ServicoCompose:
+        imagem_bruta = definicao.get("image")
+        imagem = imagem_bruta if isinstance(imagem_bruta, str) else "build"
+
+        perfis = cls._extrair_lista_strings(definicao.get("profiles"))
+        portas = cls._extrair_lista_strings(definicao.get("ports"))
+        volumes = cls._extrair_lista_strings(definicao.get("volumes"))
+        fuso_horario = cls._extrair_fuso_horario(definicao.get("environment"))
+        possui_healthcheck = isinstance(definicao.get("healthcheck"), dict)
+
+        return ServicoCompose(
+            nome=nome_servico,
+            imagem=imagem,
+            perfis=perfis,
+            portas=portas,
+            volumes=volumes,
+            fuso_horario=fuso_horario,
+            possui_healthcheck=possui_healthcheck,
+        )
+
+    @staticmethod
+    def _extrair_lista_strings(valor: ValorYaml) -> tuple[str, ...]:
+        if not isinstance(valor, list):
+            return ()
+        return tuple(str(item) for item in valor if item is not None)
+
+    @staticmethod
+    def _extrair_fuso_horario(ambiente: ValorYaml) -> str | None:
+        if isinstance(ambiente, dict):
+            valor_tz = ambiente.get("TZ")
+            return str(valor_tz) if valor_tz is not None else None
+        if isinstance(ambiente, list):
+            for entrada in ambiente:
+                if isinstance(entrada, str) and entrada.startswith("TZ="):
+                    return entrada.split("=", maxsplit=1)[1]
+        return None

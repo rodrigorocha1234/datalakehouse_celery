@@ -1,13 +1,12 @@
-"""Subpacote de observabilidade e analytics (Superset, Prometheus, Loki, OTel e alertas)."""
+"""Pacote de observabilidade, dashboards Apache Superset, telemetria e alertas."""
 
 from enterprise_news.observabilidade_analytics.alertas_operacionais import (
-    AlertaOperacionalDisparado,
     AvaliadorAlertasOperacionais,
     EstadoTelemetriaOperacional,
-    SeveridadeAlerta,
+    ResultadoAlertaOperacional,
 )
 from enterprise_news.observabilidade_analytics.dashboards_superset import (
-    CardVisualizacaoSuperset,
+    CardDashboardValidado,
     GerenciadorDashboardsSuperset,
     RelatorioDashboardsSuperset,
 )
@@ -17,16 +16,14 @@ from enterprise_news.observabilidade_analytics.telemetria_lakehouse import (
     SpanOpenTelemetry,
 )
 
-__all__ = [
-    "AlertaOperacionalDisparado",
+__all__: list[str] = [
     "AvaliadorAlertasOperacionais",
-    "CardVisualizacaoSuperset",
+    "CardDashboardValidado",
     "ColetorTelemetriaLakehouse",
     "EntradaLogLoki",
     "EstadoTelemetriaOperacional",
     "GerenciadorDashboardsSuperset",
     "RelatorioDashboardsSuperset",
-    "SeveridadeAlerta",
+    "ResultadoAlertaOperacional",
     "SpanOpenTelemetry",
 ]
-

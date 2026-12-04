@@ -1,122 +1,90 @@
-"""Exceções de domínio e infraestrutura do Enterprise News Lakehouse."""
-
-from typing import final
+"""Exceções de domínio do Enterprise News Lakehouse."""
 
 
-class ErroConfiguracaoProjeto(RuntimeError):
-    """Exceção base para erros de configuração do projeto."""
+class ErroEnterpriseNews(Exception):
+    """Exceção base para erros de domínio do Enterprise News Lakehouse."""
 
 
-@final
-class ErroArquivoConfiguracao(ErroConfiguracaoProjeto):
-    """Exceção lançada quando um arquivo YAML não pode ser lido ou parseado."""
+class ErroArquivoConfiguracao(ErroEnterpriseNews):
+    """Erro lançado quando um arquivo de configuração não existe ou não pode ser lido."""
 
 
-@final
-class ErroValidacaoConfiguracao(ErroConfiguracaoProjeto):
-    """Exceção lançada quando o contrato ou invariantes da configuração são violados."""
+class ErroValidacaoConfiguracao(ErroEnterpriseNews):
+    """Erro lançado quando o conteúdo de configuração viola regras de domínio."""
 
 
-class ErroIngestaoRss(RuntimeError):
-    """Exceção base para falhas durante a ingestão de feeds RSS."""
+class ErroInspecaoInfraestrutura(ErroEnterpriseNews):
+    """Erro lançado quando a inspeção do Docker Compose ou volumes detecta violação."""
 
 
-@final
-class ErroConcorrenciaFeed(ErroIngestaoRss):
-    """Exceção lançada quando um feed já está em execução concorrente."""
+class ErroTransporteHttpRss(ErroEnterpriseNews):
+    """Erro lançado em falhas de rede, timeout ou resposta HTTP inválida na coleta RSS."""
 
-
-@final
-class ErroLimiteTaxaDominio(ErroIngestaoRss):
-    """Exceção lançada quando o limite de taxa (rate limit / HTTP 429) é atingido."""
-
-    def __init__(self, mensagem: str, aguardar_segundos: float = 0.0) -> None:
-        super().__init__(mensagem)
-        self._aguardar_segundos = aguardar_segundos
-
-    @property
-    def aguardar_segundos(self) -> float:
-        return self._aguardar_segundos
-
-
-@final
-class ErroTransporteHttpRss(ErroIngestaoRss):
-    """Exceção lançada em falhas HTTP transientes ou timeout ao consultar feed RSS."""
-
-    def __init__(self, mensagem: str, codigo_http: int | None = None) -> None:
+    def __init__(
+        self,
+        mensagem: str,
+        *,
+        codigo_http: int | None = None,
+        tentar_novamente_apos_segundos: float | None = None,
+    ) -> None:
         super().__init__(mensagem)
         self._codigo_http = codigo_http
+        self._tentar_novamente_apos_segundos = tentar_novamente_apos_segundos
 
     @property
     def codigo_http(self) -> int | None:
+        """Código HTTP associado ao erro, quando disponível."""
         return self._codigo_http
 
-
-@final
-class ErroAnaliseXmlRss(ErroIngestaoRss):
-    """Exceção lançada quando o payload XML/RSS é malformado ou inválido."""
-
-
-class ErroCamadaBronze(RuntimeError):
-    """Exceção base para falhas de persistência, quarentena ou replay na camada Bronze."""
+    @property
+    def tentar_novamente_apos_segundos(self) -> float | None:
+        """Atraso sugerido pelo cabeçalho Retry-After em segundos, quando presente."""
+        return self._tentar_novamente_apos_segundos
 
 
-@final
-class ErroArmazenamentoObjetos(ErroCamadaBronze):
-    """Exceção lançada quando uma operação S3 falha no Object Storage."""
+class ErroAnaliseXmlRss(ErroEnterpriseNews):
+    """Erro lançado quando o XML do feed RSS é vazio, malformado ou incompatível."""
 
 
-@final
-class ErroTransicaoCheckpoint(ErroCamadaBronze):
-    """Exceção lançada quando ocorre uma transição de estado inválida em um lote Bronze."""
+class ErroLimiteTaxaDominio(ErroEnterpriseNews):
+    """Erro lançado quando o limite de requisições por minuto de um domínio é atingido."""
 
 
-class ErroTransformacaoMedallion(RuntimeError):
-    """Exceção base para falhas nas transformações Silver e Gold."""
+class ErroConcorrenciaFeed(ErroEnterpriseNews):
+    """Erro lançado quando um feed já possui execução concorrente com lock ativo."""
 
 
-@final
-class ErroDerivaSchema(ErroTransformacaoMedallion):
-    """Exceção lançada quando ocorre schema drift incompatível na entrada Bronze/Silver."""
+class ErroPersistenciaOperacional(ErroEnterpriseNews):
+    """Erro lançado em falhas de leitura ou gravação no repositório operacional."""
 
 
-@final
-class ErroQualidadeDados(ErroTransformacaoMedallion):
-    """Exceção lançada quando o índice de qualidade fica abaixo do limiar mínimo configurado."""
+class ErroArmazenamentoObjetos(ErroEnterpriseNews):
+    """Erro lançado em falhas de escrita, leitura ou integridade no object storage S3."""
 
 
-class ErroCamadaSql(RuntimeError):
-    """Exceção base para falhas nos catálogos Trino, modelos dbt ou consultas SQL."""
+class ErroTransicaoCheckpoint(ErroEnterpriseNews):
+    """Erro lançado ao tentar uma transição de estado inválida de checkpoint Bronze."""
 
 
-@final
-class ErroCatalogoTrino(ErroCamadaSql):
-    """Exceção lançada quando um catálogo Trino apresenta configuração inválida ou colisão."""
+class ErroDerivaSchema(ErroEnterpriseNews):
+    """Erro lançado quando o registro Bronze apresenta deriva de schema incompatível."""
 
 
-@final
-class ErroContratoDbt(ErroCamadaSql):
-    """Exceção lançada quando um teste de contrato dbt falha."""
+class ErroQualidadeDados(ErroEnterpriseNews):
+    """Erro lançado quando um lote falha nas expectativas mínimas de qualidade de dados."""
 
 
-class ErroGovernancaCatalogo(RuntimeError):
-    """Exceção base para falhas de governança, catálogo OpenMetadata, linhagem ou LGPD."""
+class ErroCatalogoTrino(ErroEnterpriseNews):
+    """Erro lançado quando um catálogo Trino obrigatório está ausente ou mal configurado."""
 
 
-@final
-class ErroCatalogoOpenMetadata(ErroGovernancaCatalogo):
-    """Exceção lançada quando ocorre falha ao registrar ativos, glossário ou linhagem."""
+class ErroContratoDbt(ErroEnterpriseNews):
+    """Erro lançado quando um modelo ou teste de contrato dbt (schema.yml) falha."""
 
 
-@final
-class ErroConformidadeLgpd(ErroGovernancaCatalogo):
-    """Exceção lançada quando um registro viola a política de minimização ou retenção LGPD."""
+class ErroConformidadeLgpd(ErroEnterpriseNews):
+    """Erro lançado quando há violação de minimização ou política LGPD."""
 
 
-class ErroObservabilidadeAnalytics(RuntimeError):
-    """Exceção base para falhas em dashboards Superset, métricas, traces ou alertas."""
-
-
-@final
-class ErroDashboardSuperset(ErroObservabilidadeAnalytics):
-    """Exceção lançada quando um dashboard Superset falha na validação de query ou segurança."""
+class ErroDashboardSuperset(ErroEnterpriseNews):
+    """Erro lançado quando um dashboard Superset viola contrato ou expõe dados sensíveis."""

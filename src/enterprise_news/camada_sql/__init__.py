@@ -1,22 +1,21 @@
-"""Subpacote da Camada SQL (Catálogos Trino, modelos e testes dbt Core e planos EXPLAIN)."""
+"""Pacote da Camada SQL: catálogos Trino, DDL Parquet e execução analítica dbt Core."""
 
 from enterprise_news.camada_sql.catalogos_trino import (
-    EspecificacaoCatalogoTrino,
+    CatalogoTrinoValidado,
     GerenciadorCatalogosTrino,
 )
 from enterprise_news.camada_sql.executor_dbt import (
     ExecutorDbtAnalitico,
-    PlanoExplicacaoSql,
-    RelatorioExecucaoDbtSql,
+    PlanoExplainConsulta,
+    RelatorioExecucaoDbt,
     ResultadoTesteDbt,
 )
 
-__all__ = [
-    "EspecificacaoCatalogoTrino",
+__all__: list[str] = [
+    "CatalogoTrinoValidado",
     "ExecutorDbtAnalitico",
     "GerenciadorCatalogosTrino",
-    "PlanoExplicacaoSql",
-    "RelatorioExecucaoDbtSql",
+    "PlanoExplainConsulta",
+    "RelatorioExecucaoDbt",
     "ResultadoTesteDbt",
 ]
-

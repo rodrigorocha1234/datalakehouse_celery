@@ -1,20 +1,17 @@
-"""Subpacote de validação de escala (100 feeds RSS) e integração ponta a ponta (E2E)."""
+"""Pacote de validação de escala (100 feeds) e verificação ponta a ponta do Lakehouse."""
 
 from enterprise_news.validacao_escala.simulador_escala import (
-    RelatorioEscalaCemFeeds,
+    RelatorioSimulacaoEscala,
     SimuladorEscalaFeeds,
-    TransporteSimuladoEscalaRss,
 )
 from enterprise_news.validacao_escala.validador_ponta import (
     RelatorioEntregaPontaAPonta,
     ValidadorPontaAPonta,
 )
 
-__all__ = [
+__all__: list[str] = [
     "RelatorioEntregaPontaAPonta",
-    "RelatorioEscalaCemFeeds",
+    "RelatorioSimulacaoEscala",
     "SimuladorEscalaFeeds",
-    "TransporteSimuladoEscalaRss",
     "ValidadorPontaAPonta",
 ]
-

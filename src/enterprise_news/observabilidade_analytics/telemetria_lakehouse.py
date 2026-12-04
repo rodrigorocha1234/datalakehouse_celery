@@ -1,52 +1,67 @@
-"""Instrumentação Prometheus, logs estruturados Loki e spans OpenTelemetry do Lakehouse."""
+"""Coletor de telemetria Prometheus, logs estruturados Loki e spans OpenTelemetry."""
 
 import json
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import final
+from typing import Final, final
 
 from enterprise_news.gestao_configuracao.configuracao_observabilidade import (
     ConfiguracaoObservabilidade,
+)
+from enterprise_news.persistencia_operacional.modelos_operacionais import obter_utc_agora
+
+CHAVES_SENSIVEIS_LOG: Final[frozenset[str]] = frozenset(
+    {
+        "password",
+        "senha",
+        "secret",
+        "token",
+        "api_key",
+        "authorization",
+        "cpf",
+        "rg",
+        "email_pessoal",
+    }
 )
 
 
 @final
 @dataclass(frozen=True)
+class EntradaLogLoki:
+    """Registro de log estruturado em JSON sanitizado para envio ao Grafana Loki."""
+
+    nivel: str
+    mensagem: str
+    camada: str
+    componente: str
+    linha_json: str
+    instante_utc: datetime
+
+
+@final
+@dataclass(frozen=True)
 class SpanOpenTelemetry:
-    """Span distribuído compatível com o modelo OpenTelemetry para rastreamento de etapas."""
+    """Span distribuído no padrão OpenTelemetry para rastreamento de pipelines."""
 
     trace_id: str
     span_id: str
     servico: str
     nome_operacao: str
     camada_medallion: str
-    iniciado_em_utc: datetime
-    finalizado_em_utc: datetime
     duracao_ms: float
     atributos: Mapping[str, str]
-    status_ok: bool
-
-
-@final
-@dataclass(frozen=True)
-class EntradaLogLoki:
-    """Entrada de log estruturado em JSON pronta para envio ao Loki."""
-
-    timestamp_ns: str
-    nivel: str
-    mensagem: str
-    rotulos_loki: Mapping[str, str]
-    linha_json: str
+    iniciado_em_utc: datetime
+    finalizado_em_utc: datetime
 
 
 @final
 class ColetorTelemetriaLakehouse:
-    """Gerencia contadores/gauges Prometheus, logs estruturados Loki e spans OpenTelemetry."""
+    """Centraliza métricas Prometheus, logs JSON sanitizados (Loki) e spans OTel."""
 
-    def __init__(self, configuracao_obs: ConfiguracaoObservabilidade) -> None:
-        self._config = configuracao_obs
+    def __init__(self, configuracao_observabilidade: ConfiguracaoObservabilidade) -> None:
+        self._config = configuracao_observabilidade
         self._contadores: dict[str, float] = {}
         self._gauges: dict[str, float] = {}
         self._logs_loki: list[EntradaLogLoki] = []
@@ -54,24 +69,26 @@ class ColetorTelemetriaLakehouse:
 
     @property
     def logs_loki(self) -> tuple[EntradaLogLoki, ...]:
+        """Logs estruturados registrados na sessão."""
         return tuple(self._logs_loki)
 
     @property
     def spans_otel(self) -> tuple[SpanOpenTelemetry, ...]:
+        """Spans OpenTelemetry registrados na sessão."""
         return tuple(self._spans_otel)
 
-    def incrementar_contador(self, nome_metrica: str, valor: float = 1.0) -> None:
-        """Incrementa um contador Prometheus com o prefixo configurado."""
-        chave = f"{self._config.prefixo_metricas_prometheus}_{nome_metrica}"
-        self._contadores[chave] = self._contadores.get(chave, 0.0) + valor
+    def incrementar_contador(self, nome: str, valor: float = 1.0) -> None:
+        """Incrementa um contador Prometheus com o prefixo exclusivo do projeto."""
+        chave = self._normalizar_nome_metrica(nome)
+        self._contadores[chave] = self._contadores.get(chave, 0.0) + float(valor)
 
-    def definir_gauge(self, nome_metrica: str, valor: float) -> None:
-        """Define o valor atual de um gauge Prometheus com o prefixo configurado."""
-        chave = f"{self._config.prefixo_metricas_prometheus}_{nome_metrica}"
-        self._gauges[chave] = valor
+    def definir_gauge(self, nome: str, valor: float) -> None:
+        """Define o valor atual de um gauge Prometheus com o prefixo exclusivo."""
+        chave = self._normalizar_nome_metrica(nome)
+        self._gauges[chave] = float(valor)
 
     def exportar_formato_prometheus(self) -> str:
-        """Exporta contadores e gauges no formato textual oficial do Prometheus."""
+        """Renderiza contadores e gauges em formato texto de exposição Prometheus."""
         linhas: list[str] = []
         for chave, valor in sorted(self._contadores.items()):
             linhas.append(f"# TYPE {chave} counter")
@@ -83,61 +100,62 @@ class ColetorTelemetriaLakehouse:
 
     def registrar_log_loki(
         self,
+        *,
         nivel: str,
         mensagem: str,
         camada: str,
         componente: str,
-        campos_extras: Mapping[str, str] | None = None,
+        campos_extras: Mapping[str, object] | None = None,
         instante_utc: datetime | None = None,
     ) -> EntradaLogLoki:
-        """Registra um evento de log estruturado com rótulos indexáveis pelo Grafana Loki."""
-        agora = (
-            instante_utc.astimezone(UTC)
-            if instante_utc is not None
-            else datetime.now(tz=UTC)
-        )
-        ts_ns = str(int(agora.timestamp() * 1_000_000_000))
-        rotulos = {
+        """Registra log estruturado JSON removendo qualquer campo sensível/segredo."""
+        instante = self._normalizar_utc(instante_utc)
+        carga: dict[str, str] = {
+            "timestamp_utc": instante.isoformat(),
             "service": self._config.servico_otel,
+            "level": nivel.upper(),
             "layer": camada,
             "component": componente,
-            "level": nivel.upper(),
-        }
-        corpo: dict[str, object] = {
-            "timestamp_utc": agora.isoformat(),
-            "level": nivel.upper(),
             "message": mensagem,
-            "layer": camada,
-            "component": componente,
         }
-        if campos_extras:
-            for k, v in campos_extras.items():
-                if k.lower() not in ("password", "secret", "token"):
-                    corpo[k] = v
+        if campos_extras is not None:
+            for chave, valor in campos_extras.items():
+                chave_norm = str(chave).strip()
+                if chave_norm.lower() in CHAVES_SENSIVEIS_LOG:
+                    continue
+                carga[chave_norm] = str(valor)
 
+        linha_json = json.dumps(carga, ensure_ascii=False, sort_keys=True)
         entrada = EntradaLogLoki(
-            timestamp_ns=ts_ns,
             nivel=nivel.upper(),
             mensagem=mensagem,
-            rotulos_loki=rotulos,
-            linha_json=json.dumps(corpo, ensure_ascii=False, sort_keys=True),
+            camada=camada,
+            componente=componente,
+            linha_json=linha_json,
+            instante_utc=instante,
         )
         self._logs_loki.append(entrada)
         return entrada
 
     def registrar_span_otel(
         self,
+        *,
         nome_operacao: str,
         camada_medallion: str,
         iniciado_em_utc: datetime,
         finalizado_em_utc: datetime,
-        atributos: Mapping[str, str] | None = None,
-        status_ok: bool = True,
+        atributos: Mapping[str, object] | None = None,
     ) -> SpanOpenTelemetry:
-        """Cria e armazena um span OpenTelemetry com trace_id e span_id hexadecimais."""
-        ini = iniciado_em_utc.astimezone(UTC)
-        fim = finalizado_em_utc.astimezone(UTC)
-        duracao_ms = round(max(0.0, (fim - ini).total_seconds() * 1000.0), 3)
+        """Registra um span OpenTelemetry com trace_id de 32 hex chars e duração em ms."""
+        ini = self._normalizar_utc(iniciado_em_utc)
+        fim = self._normalizar_utc(finalizado_em_utc)
+        duracao_ms = max(0.0, round((fim - ini).total_seconds() * 1000.0, 2))
+        atributos_limpos: dict[str, str] = {}
+        if atributos is not None:
+            for chave, valor in atributos.items():
+                if str(chave).strip().lower() in CHAVES_SENSIVEIS_LOG:
+                    continue
+                atributos_limpos[str(chave)] = str(valor)
 
         span = SpanOpenTelemetry(
             trace_id=uuid.uuid4().hex,
@@ -145,11 +163,24 @@ class ColetorTelemetriaLakehouse:
             servico=self._config.servico_otel,
             nome_operacao=nome_operacao,
             camada_medallion=camada_medallion,
+            duracao_ms=duracao_ms,
+            atributos=atributos_limpos,
             iniciado_em_utc=ini,
             finalizado_em_utc=fim,
-            duracao_ms=duracao_ms,
-            atributos=dict(atributos) if atributos is not None else {},
-            status_ok=status_ok,
         )
         self._spans_otel.append(span)
         return span
+
+    def _normalizar_nome_metrica(self, nome: str) -> str:
+        prefixo = self._config.prefixo_metricas_prometheus.rstrip("_")
+        if nome.startswith(f"{prefixo}_"):
+            return nome
+        return f"{prefixo}_{nome}"
+
+    @staticmethod
+    def _normalizar_utc(momento: datetime | None) -> datetime:
+        if momento is None:
+            return obter_utc_agora()
+        if momento.tzinfo is None:
+            return momento.replace(tzinfo=UTC)
+        return momento.astimezone(UTC)

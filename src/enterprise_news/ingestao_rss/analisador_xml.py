@@ -1,189 +1,186 @@
-"""Parser XML seguro para feeds RSS 2.0 e Atom, restrito ao conteúdo presente no feed."""
+"""Parser XML robusto para feeds RSS 2.0 e Atom, restrito ao conteúdo do feed."""
 
 import hashlib
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import final
-from xml.etree import ElementTree as ET
+from xml.etree import ElementTree as ElementTree
 
 from enterprise_news.nucleo_dominio.excecoes_dominio import ErroAnaliseXmlRss
-
-
-@final
-@dataclass(frozen=True)
-class NoticiaRssColetada:
-    """Item de notícia extraído exclusivamente do conteúdo presente no feed RSS."""
-
-    identificador_feed: str
-    guid_item: str
-    titulo: str
-    link: str
-    resumo: str
-    categorias: tuple[str, ...]
-    publicado_em_utc: datetime
-    coletado_em_utc: datetime
-    hash_deduplicacao: str
-
-
-@final
-@dataclass(frozen=True)
-class ResultadoColetaFeed:
-    """Resultado consolidado da consulta e parsing de um feed RSS."""
-
-    identificador_feed: str
-    codigo_http: int
-    nao_modificado: bool
-    novo_etag: str | None
-    nova_ultima_modificacao: str | None
-    noticias_unicas: tuple[NoticiaRssColetada, ...]
-    quantidade_duplicadas_ignoradas: int
-
-
-def _normalizar_data_rss_para_utc(texto_data: str | None, padrao_utc: datetime) -> datetime:
-    if not texto_data or not texto_data.strip():
-        return padrao_utc
-    texto_limpo = texto_data.strip()
-    try:
-        data_analisada = parsedate_to_datetime(texto_limpo)
-        if data_analisada.tzinfo is None:
-            return data_analisada.replace(tzinfo=UTC)
-        return data_analisada.astimezone(UTC)
-    except (TypeError, ValueError):
-        pass
-
-    try:
-        iso_normalizado = texto_limpo.replace("Z", "+00:00")
-        data_iso = datetime.fromisoformat(iso_normalizado)
-        if data_iso.tzinfo is None:
-            return data_iso.replace(tzinfo=UTC)
-        return data_iso.astimezone(UTC)
-    except ValueError:
-        return padrao_utc
-
-
-def _calcular_hash_noticia(
-    identificador_feed: str,
-    guid_item: str,
-    link: str,
-    titulo: str,
-) -> str:
-    chave_canonica = (
-        f"{identificador_feed.strip()}|{guid_item.strip()}|"
-        f"{link.strip()}|{titulo.strip()}"
-    )
-    return hashlib.sha256(chave_canonica.encode("utf-8")).hexdigest()
-
-
-def _nome_local_tag(tag: str) -> str:
-    if "}" in tag:
-        return tag.split("}", 1)[1].lower()
-    return tag.lower()
-
-
-def _obter_texto_filho(elemento: ET.Element, nomes_possiveis: tuple[str, ...]) -> str:
-    for filho in elemento:
-        nome_local = _nome_local_tag(filho.tag)
-        if nome_local in nomes_possiveis:
-            if nome_local == "link" and not (filho.text and filho.text.strip()):
-                href = filho.attrib.get("href", "").strip()
-                if href:
-                    return href
-            texto = (filho.text or "").strip()
-            if texto:
-                return texto
-    return ""
+from enterprise_news.persistencia_operacional.modelos_operacionais import (
+    NoticiaRssExtraida,
+    obter_utc_agora,
+)
 
 
 @final
 class AnalisadorXmlRss:
-    """Parser XML seguro para RSS 2.0 e Atom, restrito ao conteúdo presente no feed."""
+    """Extrai notícias exclusivamente a partir do XML do feed RSS/Atom."""
 
-    @staticmethod
+    @classmethod
     def extrair_noticias(
+        cls,
         identificador_feed: str,
         conteudo_xml: str,
-        momento_coleta_utc: datetime | None = None,
-    ) -> tuple[tuple[NoticiaRssColetada, ...], int]:
-        """Extrai itens únicos do XML RSS/Atom e contabiliza duplicados intra-feed."""
+    ) -> tuple[NoticiaRssExtraida, ...]:
+        """Analisa o XML do feed e retorna todas as notícias presentes no documento."""
         if not conteudo_xml or not conteudo_xml.strip():
             raise ErroAnaliseXmlRss(
-                f"Conteúdo XML vazio recebido para o feed '{identificador_feed}'."
+                f"Conteúdo XML do feed '{identificador_feed}' está vazio."
             )
-
-        coleta_utc = (
-            momento_coleta_utc.astimezone(UTC)
-            if momento_coleta_utc is not None
-            else datetime.now(tz=UTC)
-        )
 
         try:
-            raiz = ET.fromstring(conteudo_xml.strip())
-        except ET.ParseError as erro:
+            raiz = ElementTree.fromstring(conteudo_xml.strip())
+        except ElementTree.ParseError as erro:
             raise ErroAnaliseXmlRss(
-                f"XML malformado no feed '{identificador_feed}': {erro}"
+                f"XML inválido no feed '{identificador_feed}': {erro}"
             ) from erro
 
-        nome_raiz = _nome_local_tag(raiz.tag)
-        if nome_raiz not in ("rss", "feed", "rdf"):
+        tag_raiz = cls._remover_namespace(raiz.tag).lower()
+        if tag_raiz == "rss":
+            return cls._extrair_itens_rss(identificador_feed, raiz)
+        if tag_raiz == "feed":
+            return cls._extrair_entradas_atom(identificador_feed, raiz)
+
+        raise ErroAnaliseXmlRss(
+            f"Elemento raiz XML não suportado no feed '{identificador_feed}': '{tag_raiz}'."
+        )
+
+    @classmethod
+    def _extrair_itens_rss(
+        cls,
+        identificador_feed: str,
+        raiz: ElementTree.Element,
+    ) -> tuple[NoticiaRssExtraida, ...]:
+        canal = raiz.find("channel")
+        if canal is None:
             raise ErroAnaliseXmlRss(
-                f"Elemento raiz '{nome_raiz}' inválido no feed '{identificador_feed}'."
+                f"Feed RSS '{identificador_feed}' não possui elemento <channel>."
             )
 
-        elementos_itens = [
-            elem for elem in raiz.iter() if _nome_local_tag(elem.tag) in ("item", "entry")
-        ]
-
-        noticias_unicas: list[NoticiaRssColetada] = []
-        hashes_vistos: set[str] = set()
-        duplicadas_ignoradas = 0
-
-        for elemento in elementos_itens:
-            titulo = _obter_texto_filho(elemento, ("title",))
-            link = _obter_texto_filho(elemento, ("link",))
-            guid = _obter_texto_filho(elemento, ("guid", "id")) or link or titulo
-            resumo = _obter_texto_filho(
-                elemento, ("description", "summary", "encoded", "content")
-            )
-            texto_data = _obter_texto_filho(
-                elemento, ("pubdate", "published", "updated", "date")
-            )
-
-            if not titulo and not link:
+        agora_utc = obter_utc_agora()
+        noticias: list[NoticiaRssExtraida] = []
+        for item in canal.findall("item"):
+            titulo = cls._texto_filho(item, "title")
+            link = cls._texto_filho(item, "link")
+            if not titulo or not link:
                 continue
 
-            categorias = tuple(
-                (filho.text or filho.attrib.get("term", "")).strip()
-                for filho in elemento
-                if _nome_local_tag(filho.tag) == "category"
-                and (filho.text or filho.attrib.get("term", "")).strip()
-            )
+            guid = cls._texto_filho(item, "guid") or None
+            resumo = cls._texto_filho(item, "description")
+            categoria = cls._texto_filho(item, "category") or "geral"
+            publicado_em = cls._converter_data_utc(cls._texto_filho(item, "pubDate"))
+            chave = cls._gerar_chave_deduplicacao(guid, link, titulo)
 
-            publicado_utc = _normalizar_data_rss_para_utc(texto_data, coleta_utc)
-            hash_dedup = _calcular_hash_noticia(
-                identificador_feed=identificador_feed,
-                guid_item=guid,
-                link=link,
-                titulo=titulo,
-            )
-
-            if hash_dedup in hashes_vistos:
-                duplicadas_ignoradas += 1
-                continue
-
-            hashes_vistos.add(hash_dedup)
-            noticias_unicas.append(
-                NoticiaRssColetada(
+            noticias.append(
+                NoticiaRssExtraida(
                     identificador_feed=identificador_feed,
-                    guid_item=guid,
+                    chave_deduplicacao=chave,
+                    guid=guid,
                     titulo=titulo,
                     link=link,
                     resumo=resumo,
-                    categorias=categorias,
-                    publicado_em_utc=publicado_utc,
-                    coletado_em_utc=coleta_utc,
-                    hash_deduplicacao=hash_dedup,
+                    categoria=categoria,
+                    publicado_em_utc=publicado_em,
+                    coletado_em_utc=agora_utc,
                 )
             )
+        return tuple(noticias)
 
-        return tuple(noticias_unicas), duplicadas_ignoradas
+    @classmethod
+    def _extrair_entradas_atom(
+        cls,
+        identificador_feed: str,
+        raiz: ElementTree.Element,
+    ) -> tuple[NoticiaRssExtraida, ...]:
+        agora_utc = obter_utc_agora()
+        noticias: list[NoticiaRssExtraida] = []
+        for elemento in raiz:
+            if cls._remover_namespace(elemento.tag).lower() != "entry":
+                continue
+
+            titulo = cls._texto_filho_sem_ns(elemento, "title")
+            link = cls._extrair_link_atom(elemento)
+            if not titulo or not link:
+                continue
+
+            guid = cls._texto_filho_sem_ns(elemento, "id") or None
+            resumo = cls._texto_filho_sem_ns(elemento, "summary")
+            categoria = cls._texto_filho_sem_ns(elemento, "category") or "geral"
+            data_texto = (
+                cls._texto_filho_sem_ns(elemento, "published")
+                or cls._texto_filho_sem_ns(elemento, "updated")
+            )
+            publicado_em = cls._converter_data_utc(data_texto)
+            chave = cls._gerar_chave_deduplicacao(guid, link, titulo)
+
+            noticias.append(
+                NoticiaRssExtraida(
+                    identificador_feed=identificador_feed,
+                    chave_deduplicacao=chave,
+                    guid=guid,
+                    titulo=titulo,
+                    link=link,
+                    resumo=resumo,
+                    categoria=categoria,
+                    publicado_em_utc=publicado_em,
+                    coletado_em_utc=agora_utc,
+                )
+            )
+        return tuple(noticias)
+
+    @staticmethod
+    def _remover_namespace(tag: str) -> str:
+        if "}" in tag:
+            return tag.split("}", maxsplit=1)[1]
+        return tag
+
+    @staticmethod
+    def _texto_filho(elemento: ElementTree.Element, nome_tag: str) -> str:
+        filho = elemento.find(nome_tag)
+        if filho is None or filho.text is None:
+            return ""
+        return filho.text.strip()
+
+    @classmethod
+    def _texto_filho_sem_ns(cls, elemento: ElementTree.Element, nome_tag: str) -> str:
+        for filho in elemento:
+            if cls._remover_namespace(filho.tag).lower() == nome_tag.lower():
+                return filho.text.strip() if filho.text is not None else ""
+        return ""
+
+    @classmethod
+    def _extrair_link_atom(cls, entrada: ElementTree.Element) -> str:
+        for filho in entrada:
+            if cls._remover_namespace(filho.tag).lower() == "link":
+                href = filho.attrib.get("href", "").strip()
+                if href:
+                    return href
+                if filho.text and filho.text.strip():
+                    return filho.text.strip()
+        return ""
+
+    @staticmethod
+    def _converter_data_utc(valor_data: str) -> datetime | None:
+        if not valor_data:
+            return None
+        try:
+            convertida = parsedate_to_datetime(valor_data)
+            if convertida.tzinfo is None:
+                return convertida.replace(tzinfo=UTC)
+            return convertida.astimezone(UTC)
+        except (TypeError, ValueError):
+            pass
+
+        try:
+            iso = datetime.fromisoformat(valor_data.replace("Z", "+00:00"))
+            if iso.tzinfo is None:
+                return iso.replace(tzinfo=UTC)
+            return iso.astimezone(UTC)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _gerar_chave_deduplicacao(guid: str | None, link: str, titulo: str) -> str:
+        base = guid.strip() if guid and guid.strip() else f"{link.strip()}|{titulo.strip()}"
+        return hashlib.sha256(base.encode("utf-8")).hexdigest()

@@ -1,0 +1,1684 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise News Lakehouse — Documentação Técnica e Operacional</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-alt: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: #263244;
+      --accent: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --ok: #4ade80;
+      --ok-soft: rgba(34, 197, 94, 0.16);
+      --code-bg: #020617;
+      --code-text: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      display: flex;
+      min-height: 100vh;
+    }
+    aside.sidebar {
+      width: 270px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 24px 18px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    .brand {
+      font-weight: 800;
+      font-size: 1.08rem;
+      color: var(--accent);
+      margin-bottom: 4px;
+    }
+    .brand-sub {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 20px;
+    }
+    nav a {
+      display: block;
+      padding: 8px 10px;
+      border-radius: 8px;
+      text-decoration: none;
+      color: var(--text);
+      font-size: 0.9rem;
+      margin-bottom: 4px;
+    }
+    nav a:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    main {
+      flex: 1;
+      max-width: 1120px;
+      padding: 36px 44px 80px;
+      margin: 0 auto;
+    }
+    header.hero {
+      background: linear-gradient(135deg, #0f172a, #1d4ed8);
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 30px 34px;
+      margin-bottom: 32px;
+    }
+    header.hero h1 {
+      margin: 0 0 8px;
+      font-size: 1.9rem;
+    }
+    header.hero p {
+      margin: 0;
+      opacity: 0.92;
+      max-width: 780px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 14px;
+      margin-top: 22px;
+    }
+    .kpi {
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .kpi .val { font-size: 1.35rem; font-weight: 800; }
+    .kpi .lbl { font-size: 0.78rem; opacity: 0.9; }
+    section {
+      margin-bottom: 44px;
+    }
+    h2 {
+      font-size: 1.45rem;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 8px;
+      margin-top: 0;
+    }
+    h3 {
+      font-size: 1.1rem;
+      margin: 18px 0 8px;
+    }
+    .muted { color: var(--muted); font-size: 0.92rem; margin: 4px 0 12px; }
+    .pill {
+      display: inline-block;
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-weight: 700;
+      font-size: 0.78rem;
+      padding: 2px 9px;
+      border-radius: 999px;
+    }
+    .diagram-card, .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 22px;
+      margin-bottom: 22px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .diagram-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .badge-link {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 8px;
+    }
+    .diagram-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .zoom-btn {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 4px 9px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .zoom-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .zoom-full {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(96, 165, 250, 0.35);
+    }
+    .zoom-level {
+      font-size: 0.78rem;
+      color: var(--muted);
+      min-width: 42px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .diagram-viewport {
+      background: #f8fafc;
+      border: 1px dashed #334155;
+      border-radius: 10px;
+      padding: 16px;
+      margin: 14px 0;
+      overflow: auto;
+      max-height: 620px;
+      text-align: center;
+    }
+    .diagram-viewport img {
+      max-width: 100%;
+      height: auto;
+      transform-origin: top left;
+      transition: transform 0.15s ease;
+      cursor: zoom-in;
+    }
+    .diagram-fallback {
+      text-align: left;
+      background: #1e293b;
+      border: 1px solid #f59e0b;
+      color: #fde68a;
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+    }
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: rgba(2, 6, 23, 0.92);
+      flex-direction: column;
+    }
+    .modal-overlay.aberto {
+      display: flex;
+    }
+    .modal-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 20px;
+      background: #0f172a;
+      border-bottom: 1px solid #334155;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .modal-title {
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: #f8fafc;
+    }
+    .modal-stage {
+      flex: 1;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      user-select: none;
+      position: relative;
+    }
+    .modal-stage.arrastando {
+      cursor: grabbing;
+    }
+    .modal-stage img {
+      background: #f8fafc;
+      padding: 18px;
+      border-radius: 12px;
+      max-width: none;
+      transform-origin: center center;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+      pointer-events: none;
+    }
+    details.puml-source summary {
+      cursor: pointer;
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 0.88rem;
+      user-select: none;
+    }
+    .code-wrap {
+      position: relative;
+      margin-top: 10px;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: #334155;
+      color: #f8fafc;
+      border: none;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: var(--accent); }
+    pre {
+      background: var(--code-bg);
+      color: var(--code-text);
+      border: 1px solid #1e293b;
+      padding: 16px 18px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 0.84rem;
+      line-height: 1.5;
+      margin: 0;
+    }
+    code {
+      font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+    }
+    p code, li code, td code {
+      background: var(--surface-alt);
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 0.84em;
+      color: #93c5fd;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.88rem;
+      margin: 12px 0 20px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: var(--surface-alt);
+      font-weight: 700;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 18px;
+    }
+    @media (max-width: 900px) {
+      body { flex-direction: column; }
+      aside.sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
+      main { padding: 22px 18px 60px; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">Enterprise News Lakehouse</div>
+    <div class="brand-sub">Python 3.11 • Medallion • PlantUML</div>
+    <nav>
+      <a href="#visao-geral">1. Visão Geral & Stack</a>
+      <a href="#diagramas">2. Diagramas PlantUML (8)</a>
+      <a href="#instrucoes-uso">3. Instruções de Uso</a>
+      <a href="#uso-trino">4. Uso do Trino (SQL &amp; Catálogos)</a>
+      <a href="#configuracao-yaml">5. Configuração YAML (1 ou N Feeds)</a>
+      <a href="#exemplos-resultados">6. Exemplos Reais de Resultados</a>
+      <a href="#smoke-live">7. Smoke Tests Live (enl_fundacao)</a>
+      <a href="#runbooks">8. Runbooks &amp; Governança LGPD</a>
+    </nav>
+  </aside>
+
+  <main>
+    <header class="hero" id="visao-geral">
+      <h1>Enterprise News Lakehouse</h1>
+      <p>Plataforma analítica isolada para ingestão assíncrona de 1 a 100 feeds RSS do G1 com arquitetura Medallion (Bronze, Silver e Gold), Trino, dbt Core, OpenMetadata, Great Expectations, Apache Superset e observabilidade completa.</p>
+      <div class="kpi-grid">
+        <div class="kpi"><div class="val">41 / 41</div><div class="lbl">Testes pytest aprovados</div></div>
+        <div class="kpi"><div class="val">51 arquivos</div><div class="lbl">mypy --strict (zero Any)</div></div>
+        <div class="kpi"><div class="val">100 feeds</div><div class="lbl">Escala validada E2E</div></div>
+        <div class="kpi"><div class="val">3 / 3 healthy</div><div class="lbl">enl_fundacao live</div></div>
+        <div class="kpi"><div class="val">5 Dashboards</div><div class="lbl">Superset + 5 Data Marts</div></div>
+      </div>
+    </header>
+
+    <section>
+      <h2>1. Visão Geral e Princípios Arquiteturais</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>Dimensão</th><th>Padrão Adotado</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Linguagem & Tipagem</td><td>Python 3.11 estrito, <code>mypy --strict</code>, <code>disallow_any_explicit=true</code>, zero <code>Any</code>, módulos de duas palavras em português</td></tr>
+            <tr><td>Isolamento Infraestrutura</td><td>Serviços exclusivos <code>enl_*</code> via Docker Compose <code>profiles</code>, portas e IPs dedicados (<code>172.28.50.40..48</code>), 14 serviços legados preservados</td></tr>
+            <tr><td>Volumes Persistentes</td><td>100% dos bind mounts na raiz do projeto em <code>./volumes/enl_*</code> (14 diretórios validados)</td></tr>
+            <tr><td>Fuso Horário</td><td><code>TZ=America/Sao_Paulo</code> nos containers; timestamps analíticos gravados estritamente em <code>UTC</code></td></tr>
+            <tr><td>Mensageria & Resiliência</td><td>RabbitMQ exclusivo (<code>enl_vhost</code>), filas <code>enl.*</code>, <code>acks_late=True</code>, lock anti-concorrência, backoff exponencial com jitter e DLQ (<code>enl.ops.dlq</code>)</td></tr>
+            <tr><td>Governança & LGPD</td><td>OpenMetadata (19 ativos, 5 termos, 22 arestas de linhagem), minimização PII automática e retenção por camada (365/730/1825/90 dias)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="diagramas">
+      <h2>2. Diagramas de Arquitetura e Fluxo (PlantUML)</h2>
+      <p class="muted">Todos os diagramas abaixo são gerados a partir de arquivos-fonte PlantUML reais armazenados em <code>docs/diagramas/*.puml</code>. Clique em "Ver código-fonte PlantUML" para inspecionar ou copiar qualquer diagrama.</p>
+      
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>1. Arquitetura C4 — Nível 1 (Contexto do Sistema)</h3>
+          <p class="muted">Visão de alto nível dos atores, fontes RSS do G1 e fronteira do Enterprise News Lakehouse.</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/01_c1_contexto.puml" target="_blank">01_c1_contexto.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/TLFDRjD04BxxAORsaaW9JGe8YGDgwZWXafEcSGuWHK9ZxyHUijcDTjSfvSH3y08L1quzSUFgD-5969kcIf6mVB5cvfllPtpXF5fVRXNq-XypVetszDcRu9alQ4kmKoXru3PIxz3Y5bBCDharfHQXKSR2wQXvZZe4hR5KViH0CsI42GFQetepd1choKB__AZW2XJcHkeSrgWS1O6NNX54zVpEIaSmeni7CMweC2L__lxw3SANCAlkzwIW3wtmWJm80ubqdhRO3WBCF1CzYNHEkY1fkKmmv5qEpY1PH2U0ZhVaS1hrHkUZw30mqAWO1ElsomdtpYYlVcRIk6RYiVpFMEBf1gquNZASNpKZXz9X8h2KUTGvgpmP4Ga7YoI1UVKhLJBZIPOnxgzqgmy8_LuFratFk-LodW07jPPvQQkxFKdNRl37VSuZ6hq8Np-1_g-337rfZVv2jH5IxJcHCnWR9TehlT8JDipvwhjXQ5VTwunR4K9IP6_F5fYcqa-lEojzbNxYNIpEMCm9aXSTcDycdEcc0qihjUc0I3s4nbBTlICz9Oy2FNOWANTa7NaWk4eTsJscKac1WlwcCelXT7WP3MgpM5tNohpmtRTDuGsydyPCkFRi_7cFnN3-Gdh9D1MCeoL4Iyov8KRdkrCZv5gIQ0Trr5s-DFs84pvuYTMFMkw7mJHcfc4yOLgBKgV6R1mmSOjP3IvTy1X-jzmTmpY-_3hewnXQZNPsak0LNu8hKiFPEsWTDBU3mpqy0K5VtIcJisjZPTZuEoiDiucbBjZUBLCQbApIM8aGZ-V3u8Aqu1yu-0C0" alt="1. Arquitetura C4 — Nível 1 (Contexto do Sistema)" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/01_c1_contexto.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (01_c1_contexto.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 01_c1_contexto
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 12
+skinparam shadowing false
+
+title Enterprise News Lakehouse — C4 Nível 1 (Contexto do Sistema)
+
+actor &quot;Engenheiro de Dados / SRE&quot; as Eng #E0F2FE
+actor &quot;Analista de BI / Negócios&quot; as Analista #E0F2FE
+actor &quot;Steward de Dados / DPO&quot; as Steward #E0F2FE
+
+rectangle &quot;Feeds RSS Públicos do G1\n(1 a 100 feeds HTTPS configuráveis)&quot; as G1 #FEF3C7
+
+rectangle &quot;Enterprise News Lakehouse\n(Bronze / Silver / Gold)\n\nIngestão assíncrona Celery/RabbitMQ,\nObject Storage S3, PySpark, Trino, dbt Core,\nOpenMetadata, Superset e Observabilidade&quot; as ENL #DBEAFE
+
+G1 -right-&gt; ENL : XML / RSS 2.0\n(Conditional GET ETag / Last-Modified)
+Eng -down-&gt; ENL : Configuração YAML,\nCLI e Runbooks Operacionais
+Analista -up-&gt; ENL : Consultas SQL (Trino)\ne 5 Dashboards (Superset)
+Steward -up-&gt; ENL : Catálogo, Glossário,\nLinhagem e Auditoria LGPD
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>2. Arquitetura C4 — Nível 2 (Containers e Fluxo de Dados)</h3>
+          <p class="muted">Serviços exclusivos enl_* (Celery, RabbitMQ, PostgreSQL, RustFS S3, PySpark, Trino, dbt, OpenMetadata, Superset e Loki).</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/02_c2_containers.puml" target="_blank">02_c2_containers.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/TLNBRXit5DtFLzmwG60vVaPE2sHHn9OrYWl9bZq2kX4Wt9cX9K8KEIOvTfosG5VzWA8_47GHT96lq9_aIth8KHIvJWqlXiDx3m_FFMVqndcslbueEdmvAV1lj6UfXNN9Ttuc5e8gXNNYvb9NR7b1EHVpgJMrBZj66KlFqlYtKL6A6wwLJm5rmK0urrxOZVtON1YBK-ZeS6F3pRWqzr9FwOQL4qdYfLU2kg6_ij89kX3tZley5pDJO_dvzx-eSqmNoqztGj5BskwiwPEWLDNl3DZG6M1TAqaAPUgIjb8XIaVNMKQzex7UVZiQ3RFM5h736jVffktE3qbIuPuy5RHrQMzhuRpbvSVbtuR2VQPOX-TjeTNa1hVXWWszeB2KSPSD49zrq_JxDALV4gB2B2gZXVQq5QeAeOHzcEI2_LYVJ0KW5jWqL47IG33oESKsUd5-BPe-otak_U9shEzcnldNySZuEDOtKh6BR_PtOllruEf_JxutTYxin3etrXYayBnBry9RATmkzKqnf-Tqrh-AE3_7Ma2Lx3bdj-9IuTIf5G0uEss8c4fOBgJHh80w4yMyCb9x1wmkD2bDX1lsajyszFqwpe4eMIcqG-JiglzDUTsjYifsqhFqLLJMUMCZKDnUBRQlQ-VJZB9sQuoxgxtS6lrUqAy1PCz9TITiip4rgbozlgtPGYUXEVBCse_L6pvayEcS3huI7UlJ1lVp7tzI5b7ZOm-WO_s2UXOJfEwxIXIUFHfSWnnmdeu6wkjmppBtr35MZFNH8GrCAPG94hw2aJtJ085jO4QX_f6MFGC6clNo8yPvUWuTBtCdx1tdKicIaOMewNHLLl1ALSR47hmiND0MoXv_sxMOhrx0Ai47633xvGTbfcQNUc3ebX-iDE3PHm319bAy73n5SJLiuWGS6sxaPhbXYq2UWCFo4qYObKYhigS0oimbY0-j0PcPgE70lfcYWxNqydr8EsYSmEUU6ooe47H2llVsVbpvcLvJZ3xrkYFQxevuUj0-F6ub8NIn3F51JHFEcCiRvB8HCEGsP6Uoqqf2sIFK53cCAKJ1VlCv29u-27cAxqtbzajrcwmwGlEmXyOGEwHl8pYxT2RAkbAoQBu-corP6or3Vb26IpgrjG_MEOTxNUJunV47_x5sAq5Zx8zcngb2-jeoDKvEcjVh0xgki1Ak6tBu3Fe6kidF2Ze4Q0qQBOcsjJTSazgcuJarxbDbqXJ6OrPpHbS8lJEv5O-ylb5xEK3L83gm6JAyDeFN5Wa4N1UCE1SgJ7tzEP9kKpcu8QeDo_oKNLu0Ph3y1-4hk66hldoH9Zl96qmVFu_9lm00" alt="2. Arquitetura C4 — Nível 2 (Containers e Fluxo de Dados)" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/02_c2_containers.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (02_c2_containers.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 02_c2_containers
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Enterprise News Lakehouse — C4 Nível 2 (Containers e Fluxo de Dados)
+
+cloud &quot;Feeds RSS G1\n(HTTPS)&quot; as G1 #FEF3C7
+
+package &quot;Orquestração e Ingestão (enl_fundacao + enl_ingestao)&quot; #EFF6FF {
+  component &quot;enl_celery_beat\nAgendamento por Feed&quot; as Beat
+  queue &quot;enl_rabbitmq\nvhost: enl_vhost\nfilas: enl.*&quot; as RMQ
+  component &quot;enl_celery_worker_rss\nColeta, Retries, Lock &amp; DLQ&quot; as Worker
+  database &quot;enl_postgres\nDB: enl_operacional\nCheckpoints &amp; Estado&quot; as PG
+}
+
+package &quot;Lakehouse Medallion e SQL (enl_fundacao + enl_sql)&quot; #ECFDF5 {
+  storage &quot;enl_storage (RustFS S3)\nenl-bronze | enl-silver\nenl-gold | enl-quarentena&quot; as S3
+  component &quot;PySpark / Medallion\nBronze → Silver → Gold\n+ Great Expectations&quot; as Spark
+  component &quot;enl_trino + dbt Core\n10 Modelos &amp; 5 Data Marts&quot; as Trino
+}
+
+package &quot;Governança, BI e Observabilidade (enl_governanca + enl_analytics)&quot; #FDF4FF {
+  component &quot;enl_openmetadata\nCatálogo, Glossário &amp; Lineage&quot; as OM
+  component &quot;enl_superset\n5 Dashboards Analíticos&quot; as Superset
+  component &quot;enl_loki + Prometheus\nLogs Sanitizados &amp; Alertas&quot; as Obs
+}
+
+G1 --&gt; Worker : HTTPS GET (ETag/304)
+Beat --&gt; RMQ : Agenda por feed (enl_beat_rss_*)
+RMQ --&gt; Worker : Fila enl.rss.ingestion / DLQ enl.ops.dlq
+Worker --&gt; PG : Locks, Checkpoints, Deduplicação
+Worker --&gt; S3 : Payload Bruto + Itens (enl-bronze / enl-quarentena)
+S3 --&gt; Spark : Leitura Bronze
+Spark --&gt; S3 : Escrita Parquet (enl-silver / enl-gold)
+S3 --&gt; Trino : Catálogos enl_silver &amp; enl_gold
+Trino --&gt; Superset : SQL sobre 5 Data Marts
+Trino --&gt; OM : Metadados &amp; Linhagem
+PG --&gt; OM : Tabelas Operacionais
+Worker --&gt; Obs : Logs JSON &amp; Métricas enl_lakehouse_*
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>3. Arquitetura C4 — Nível 3 (Componentes Python 3.11)</h3>
+          <p class="muted">Organização modular em src/enterprise_news/ com pacotes e módulos de duas palavras e tipagem estrita sem Any.</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/03_c3_componentes.puml" target="_blank">03_c3_componentes.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/VLPTZjCm47xtASpo0W_0TWi2Nj0ktKH2GYlU4OgcpZIrrh6pjjDj5o5n2Ax1ARW99s7iaiOj3bMb_ipucs---SRjfVDWVTygVZwl13rDsncDsgDZZ_mQM-IT0gcPkvMw0mijNuAuRQpfTRqmobZ-k8oF9AF65VJAbqRx6o243mHdatWyB8pLQFdiF0cuDTJcNkg6hq0vPCnBhv0NuNndfKD-W_UEVuHRN9kUFlx-_eClNlARNpytgFYSF_a4mX1t_cddrqRp-VFPZ2C1M_423oYL9fGNJndhg1Lea9zbucVyA-FyaA5xeT1KjMcbbkQCkYwAY-8Y9d7-6RS2XK4t93plTbyeyesb60sIseOqrYlPz1O41A3Yl7XTbWFG1fIiIGLBM3jerLyWYWYm5fiGEWqaUDMAf0rl9iBMkOd8qXhzW1F15cjGIXez4NTtKtmQiq6hGGkOI31BXtO3IndxJWX8xJhqr6tqfCEifEILlQZKM1nAEL-y7hJq5WZ3M8_LsljkX5QobJugwM6R40DDwhiOs1uhh2AJ5MATfO5R57teHg12koCcr--Bgx8Oc7H6IIy5L1Oz-Goyt2HbZRthgGiR2myT9QmwHKT7z2o33gsJZi25XChG9n0qBb3HOEN5IAKrDIhZaXoPMC8YIIsfLnc6tj8hv8D74qy3zCutvDuiIx0jFA2cIq7xmN9XR6LnVVrgO2YK3BjOkNaoWJMAsyv8xTq_JWt-aUB4mSTrenDMXgeVkJdCQL4kYeDZ7DLfmUNyVjVlDnCht7OezZDCb1jBX2awgSZtKz76gBoF15021743jLbvLOogW0Tb6fgSjr8dzeZU2-wibpv_xHnMi1f0WkRpuiruxGo1O0lT8Yq7VP5hNZLTdlh97bTXbtRa-RYM974v7shLuDPB0xPsbUk3Rz4dGf75gJxvhbB3DP-i0ldVGzQynspsrsWODZe12WA9MVcgV7kOj6nx5OUnJnXh76vWih8-YF2DKO7C1SwVFNl7ZtySM7efnNZc73kvCc9UUZ2RCBNbBBTO_q9Eh45Cp26mqOynP-8yopZil_cJNecdngBiT8mnFdawdvuXnovHr_IdX_q1" alt="3. Arquitetura C4 — Nível 3 (Componentes Python 3.11)" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/03_c3_componentes.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (03_c3_componentes.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 03_c3_componentes
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Enterprise News Lakehouse — C4 Nível 3 (Pacotes Python 3.11 em src/enterprise_news/)
+
+package &quot;src/enterprise_news&quot; {
+  package &quot;nucleo_dominio&quot; #FEE2E2 {
+    [excecoes_dominio.py]
+  }
+
+  package &quot;gestao_configuracao&quot; #E0E7FF {
+    [validadores_yaml.py]
+    [carregador_yaml.py]
+    [configuracao_fundacao.py]
+    [configuracao_rss.py]
+    [configuracao_bronze.py]
+    [configuracao_medallion.py]
+    [configuracao_sql.py]
+    [configuracao_governanca.py]
+    [configuracao_observabilidade.py]
+    [inspetor_compose.py]
+  }
+
+  package &quot;ingestao_rss&quot; #FEF3C7 {
+    [transporte_http.py]
+    [limitador_taxa.py]
+    [analisador_xml.py]
+    [coletor_feed.py]
+  }
+
+  package &quot;execucao_celery&quot; #DBEAFE {
+    [politica_retentativa.py]
+    [orquestrador_ingestao.py]
+    [aplicacao_celery.py]
+  }
+
+  package &quot;persistencia_operacional&quot; #E0F2FE {
+    [modelos_operacionais.py]
+    [repositorio_memoria.py]
+    [repositorio_sql.py]
+    [repositorio_postgres.py]
+  }
+
+  package &quot;armazenamento_bronze&quot; #FFEDD5 {
+    [cliente_s3.py]
+    [checkpoints_bronze.py]
+    [servico_bronze.py]
+  }
+
+  package &quot;transformacao_medallion&quot; #DCFCE7 {
+    [schemas_medallion.py]
+    [qualidade_expectativas.py]
+    [transformador_silver.py]
+    [transformador_gold.py]
+  }
+
+  package &quot;camada_sql&quot; #D1FAE5 {
+    [catalogos_trino.py]
+    [executor_dbt.py]
+  }
+
+  package &quot;governanca_catalogo&quot; #F3E8FF {
+    [catalogo_openmetadata.py]
+    [qualidade_lgpd.py]
+  }
+
+  package &quot;observabilidade_analytics&quot; #FCE7F3 {
+    [dashboards_superset.py]
+    [telemetria_lakehouse.py]
+    [alertas_operacionais.py]
+  }
+
+  package &quot;validacao_escala&quot; #F1F5F9 {
+    [simulador_escala.py]
+    [validador_ponta.py]
+  }
+}
+
+gestao_configuracao --&gt; nucleo_dominio
+ingestao_rss --&gt; gestao_configuracao
+execucao_celery --&gt; ingestao_rss
+execucao_celery --&gt; persistencia_operacional
+armazenamento_bronze --&gt; ingestao_rss
+transformacao_medallion --&gt; armazenamento_bronze
+camada_sql --&gt; transformacao_medallion
+governanca_catalogo --&gt; transformacao_medallion
+observabilidade_analytics --&gt; camada_sql
+validacao_escala --&gt; observabilidade_analytics
+validacao_escala --&gt; governanca_catalogo
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>4. Diagrama de Sequência — Ingestão RSS, Retries, Lock, DLQ e Bronze S3</h3>
+          <p class="muted">Fluxo completo de execução por feed com conditional GET (304), backoff exponencial com jitter, DLQ e gravação idempotente SHA-256.</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/04_sequencia_ingestao_bronze.puml" target="_blank">04_sequencia_ingestao_bronze.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/ZLLTJ-D657tthxYbBqb9ie6mbOgqrK8W8Mf8id6G-h2ITMFVX879Z9aPiw7_fjgdhRI_8d-iTyRUaEn2LIICZS-vzyov7tvl7HfNh2IqJn9B3mMfL60Yr9BuZKxcHgk_AFh9tTAA89SeL6JlXShHu0hccDulZIvKrjLI6_Yv5tvs41aji92kfvKR8KSOA4TcvxsznKn_udImG6afYfnmag0dYxLcCkEzaCrd3TCuRi2Kd15a6p3KwNq3BeOVW612nWe6_UEbmo2ZLQuTSI8uBzL7c3fMTz0bIUO9pWdT0Q0DDn7hS28LEIe71sF33bXdM9GPL1vChGreVhSFdbAkhU38GezpCfWAhL1-LBM9jcvfAFumh0VcfBzFPBE8QJsYZ8CpOOgEXc8b71p2rMmsAMaLR9_hITuBw1ynqOFZ4jq_sWV6P1v5ghkumWnB8vWGTpX5zvRI-rmBvMp9hNpAqE4SBS41APbOperBJveMrlLYY3ibEkv4aRSEchzxK-0KQ4rfmOsKy2yNF5cmo9g_92AhHnx3q4cVaPWz5C88ayobPgk5tiCsm3dvhjDkstg4qeKgmztcRq0d7dK4FaPpcxKNEWR2a_zlq7GAbyRehbQfDYOqitSi8eQMuIe5sG_XPgROHglKwZbtQ-Ax8DF9hNFvyw6-8r_ES0blO8ZMDQzr9XQ2asw3LPLaNEhlsAZjgHjGXKS_6K8R7_eRdgdz8sRrBsUXBsAe3HRDaLRKl4QNtd96VlwMhnaBbPBdU-yy7Zhj4nXf1pkIm8TixebYL7YnJRizbk8Li0hSb3M-gopQDydGKlYHOQDy6wIeQwEpSN8zlXZq1jspYt72yRsgK8CWw-JuDvR-jjtXwqoiI1VkPMKUMFD3_zGyMx0_TT25vxqYrvT-Pb3PN1j7Lrmmdg-0LRmHG3-IgP3dlBdqOi6TcxERlaqa3yQTS9paeqAt-G8hN2Uct3V_SUPCFjHuMbewjos-vmFvfqokwy2dfJKMLQyzd_wutORn7oyV-C_hOPZkurRxbJDoEJTVMQ_buAnWypNZsyFGWBioov5cV5vkHnuvoHxmGY-ShZhF41l5tLSFn8h1N5uIfp2vcO7OsQKvFacDMMlDtufQV7NMF7xxw_yY2lvZt_pIkhDQlSBS7gux7dM7DuEBCTGiyTUZo2Klj0mpglzG0ulo4VUcasruBWnNN0IR3b_gqFYcUnd7uz2MAljkxAMOaqU_kAFgaIUyvmj_DQD_0G00" alt="4. Diagrama de Sequência — Ingestão RSS, Retries, Lock, DLQ e Bronze S3" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/04_sequencia_ingestao_bronze.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (04_sequencia_ingestao_bronze.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 04_sequencia_ingestao_bronze
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam shadowing false
+
+title Fluxo de Ingestão RSS, Retries, Lock, DLQ e Persistência Idempotente Bronze
+
+actor &quot;Celery Beat&quot; as Beat
+participant &quot;OrquestradorIngestaoRss&quot; as Orq
+participant &quot;RepositorioOperacional\n(PostgreSQL)&quot; as PG
+participant &quot;ColetorFeedRss\n(RateLimit + HTTP)&quot; as Coletor
+participant &quot;Feed RSS G1\n(HTTPS)&quot; as G1
+participant &quot;ServicoCamadaBronze\n(S3 + Checkpoints)&quot; as Bronze
+database &quot;enl_storage\n(RustFS S3)&quot; as S3
+
+Beat -&gt; Orq : executar_tarefa_feed(feed_id)
+Orq -&gt; PG : adquirir_bloqueio_feed(feed_id, ttl=300s)
+alt Lock já ativo
+  PG --&gt; Orq : False
+  Orq --&gt; Beat : ErroConcorrenciaFeed
+else Lock adquirido
+  PG --&gt; Orq : True
+  Orq -&gt; PG : obter_estado_http(feed_id)
+  PG --&gt; Orq : ETag / Last-Modified
+  Orq -&gt; Coletor : coletar_feed(feed, estado_anterior)
+  Coletor -&gt; G1 : GET HTTPS (If-None-Match / If-Modified-Since)
+  alt HTTP 304 Not Modified
+    G1 --&gt; Coletor : 304
+    Coletor --&gt; Orq : nao_modificado=True
+    Orq -&gt; PG : registrar_execucao(NAO_MODIFICADO_304)
+  else HTTP 429 / 503 / Timeout
+    G1 --&gt; Coletor : 429 (Retry-After) ou 503
+    Coletor --&gt; Orq : ErroTransporteHttpRss
+    note over Orq : Backoff exponencial + jitter\naté max_retries
+    Orq -&gt; PG : registrar_dlq(enl.ops.dlq / enl.dlx) se exaurido
+  else HTTP 200 OK
+    G1 --&gt; Coletor : XML RSS 2.0
+    Coletor --&gt; Orq : Notícias extraídas + ETag
+    Orq -&gt; Bronze : persistir_lote_bruto(feed, resposta)
+    Bronze -&gt; S3 : PUT idempotente payload.xml (SHA-256)
+    Bronze -&gt; S3 : PUT idempotente itens/*.json (SHA-256)
+    Bronze --&gt; Orq : CONCLUIDO (sem duplicidade)
+    Orq -&gt; PG : salvar_estado_http + registrar_noticias + registrar_execucao(SUCESSO)
+  end
+  Orq -&gt; PG : liberar_bloqueio_feed(feed_id)
+end
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>5. Linhagem Ponta a Ponta (OpenMetadata) e Modelo Medallion</h3>
+          <p class="muted">Grafo de linhagem dos 19 ativos obrigatórios: RSS → Operacional/Bronze → Silver → Dimensões/Fatos/5 Marts → Superset.</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/05_linhagem_medallion_gold.puml" target="_blank">05_linhagem_medallion_gold.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/TLHjRXen4Fs_ft1JgKfKXGO8whyg1DWeKZQGaFH7IxKQriDYnMiJsvkKVaWzHA_I4_GcFKd7tWMsI4M2p7Z6RsRUFEVCEZ2kB2GxwQLIg2NaMAG5Sf1IQ9NcMlBeXLjYWMmbGQZ8FWYr0WC5cqFsa1jTAZxGKXlsCWwVHWR71PJInLgvQo24I-NGDEBXSgQDGiFQ9us0NGBNpqBbR07IOXGvuIIogxf10cP3oh1iGj30eFvxE5wXIj011mT735cYEKhDaiqyKMGmSw1o0ZiO6q5O1zJtAEuEthAl4MCVZRMjl9qk4BdznC2os-aq-lxllHKQo0WD97l5perMNz2ZnAFXi5UXhBHrkK7RGYLJlSkVAN-GKRD6Iwogi3VC7yu3JYgrmwhmvC8ZsMvh5ssjO2qrS79BfqFM-Us7HjfZ2GQ9P0KjWxcmLCQcmchfoGhvD_Vzsxrvfa8-qG8E9s0UItH7DCle9Ex4eseMPuJI0Ts6n9RIJcG2BEcbM86TgUeytJiFvQPNx_UgNP2Ys9yVFzbG5AZixrzeYSKOdBPKU3Y81wDw5LmKgTMboP0eyWvj5MVAMnbPkJRhEY09koHXX9B3osJghoyWSwd2Psemc9xi53zZLZhQHNteXU9PayAjm-suFxYR_g_b7gcEP9RGax7iaCyTUytkF3sUis4xxe_g_HUKaJvfMHQOSW56LCjAsjiWHui5gNMfqmN9eTvvqjab-Es9UIaoq9jvHSrgqjscBKXbz89IUYj8RxckSxgDXzauSEfZgu6ajpVWG2jR5fgTNteTqmBYRZM7BKcx5bsBWrtEDHXkKr2UBP5f8lQQw6LZMlwJm6VspJyMUdDAEEfLvJCLwBgfwANm5JpWKfSMsNXboG_N-uIt9hnQCFSJtvm7EZv-vn_1nlHAf-_cU6C6GMySBpVw1ZleOEDKQms_mQTDD9nEq-asdTEcqukITbM6camwExExCqztPczhdg7Yz3ys-Wi0" alt="5. Linhagem Ponta a Ponta (OpenMetadata) e Modelo Medallion" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/05_linhagem_medallion_gold.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (05_linhagem_medallion_gold.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 05_linhagem_medallion_gold
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Linhagem de Dados Ponta a Ponta (OpenMetadata) e Modelo Medallion
+
+rectangle &quot;Origem&quot; #FEF3C7 {
+  [rss.g1_feeds] as RSS
+}
+
+rectangle &quot;Operacional &amp; Bronze&quot; #FFEDD5 {
+  [postgres.enl_operacional\nenl_controle_feeds / enl_bronze_lotes] as PG
+  [s3.enl_bronze.payload_bruto] as BRZ
+  [s3.enl_quarentena.registros_isolados] as QUAR
+}
+
+rectangle &quot;Silver (Parquet)&quot; #E0F2FE {
+  [trino.enl_silver.noticias_limpas\nsilver_noticias_limpas] as SLV
+}
+
+rectangle &quot;Gold — Dimensões &amp; Fatos&quot; #DCFCE7 {
+  [dim_source / dim_date\ndim_category / dim_language] as DIMS
+  [fact_news\nfact_feed_execution\nfact_data_quality] as FACTS
+}
+
+rectangle &quot;Gold — 5 Data Marts (dbt + Trino)&quot; #D1FAE5 {
+  [mart_volume_diario] as M1
+  [mart_desempenho_fontes] as M2
+  [mart_distribuicao_categorias] as M3
+  [mart_frescor_ingestao] as M4
+  [mart_qualidade_dados] as M5
+}
+
+rectangle &quot;Consumo BI&quot; #FCE7F3 {
+  [superset.dashboards_analiticos\nNews Overview | RSS Monitoring\nData Quality | Lakehouse Ops | News Analytics] as SUP
+}
+
+RSS --&gt; PG
+RSS --&gt; BRZ
+BRZ --&gt; PG
+BRZ --&gt; QUAR
+BRZ --&gt; SLV
+SLV --&gt; DIMS
+SLV --&gt; FACTS
+FACTS --&gt; M1
+FACTS --&gt; M2
+FACTS --&gt; M3
+FACTS --&gt; M4
+FACTS --&gt; M5
+M1 --&gt; SUP
+M2 --&gt; SUP
+M3 --&gt; SUP
+M4 --&gt; SUP
+M5 --&gt; SUP
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>6. Topologia de Deployment — Docker Compose Isolado</h3>
+          <p class="muted">Rede news-network (172.28.50.0/24), preservação dos 14 serviços legados e isolamento dos serviços enl_* com volumes em ./volumes/enl_*.</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/06_deployment_isolamento.puml" target="_blank">06_deployment_isolamento.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/ZLLjRjiu4FslKyowmC8f45koxDWMqA9PHseAk6qs3Whq8n1eYNQufaYLf99cjm5wYDvX3zARz2GTqb8if_rH_P0fyhtXyCqR-fasH9cguE0VfJajkRmjg30fqv8JEvBU7-QA5XHAJfZmz8Q9aYXIm99acxMIbSXdaai5ZnBtj10vNP6AcqGAymfZmGjXg6gjEt8cbQ0A0h-reAz8Bc-OMCEAS4qzpp33ALp84dTQCuAHuUG-L_Z-vIkSo6o3OMQoAAN6hMpwkOIke3VwK51p8zK6Wl6WDvZqHdxFxm-61vud94Rgd4fjOCv4zGcw5--U71TKiOpq5qIcPtW0UT21_po0bUGvRj4v9-nVmDXdIlv3ZNJRz_hNabS5rNqgUFgu0qJ3czTp52LEfhFGyG7UsqL5bajcYe_m6UmdfclMYkhwKnkfo9fUxl0PvLJTBYanDSGe9cHxd6R441IcHP8b5GKr9CUL9d9LKgLf4uNB3MiHD2g_IHytIIc9x2jQwRJ02ZBypYpupiDNYON75A6peEgQVVjVQfZJDQgjKHAgSTADkpkr0nzwFUY58IhvA0cIKJ9j5B7rsKaIZOx6WtuKs9ywEQLrIieIeedl-vZUYiiRh48qmgU6R0L1mCG2t4aW6llZST_E3TmxhB6xaq4qzQUMi5PaHGI1ACGTVZvbR5rRAeQkUeN9mfniw9MiyDCMVgT1_2dZbMRNE7GUQ0imt0emd5W1JlwAZvEu5k1-6tJJYd4QEV8A6uDa1FqxV_4cXZ_XD3wUNvo-TVHPCel7DVs1fpw8zfuVXDKpX3uuHSDBwyhpbt-tcOtzzfY1PGx3BU7iUHjV-nEwvvKsoG8MuS4UTO3KgOy5xrjzWy25M8GknDqlJwotHyPkftWNDSRM7tazMijhgWGHMMDah1M_DIpJA4QS94T9iY_6jc5Is_5KfUWVwFQ6DitMecidd1uUNBQfMoVX_CZPQRI_kjTK23f2qEWXwBxD431sKIRrrhRZxEm4dHRuVasxSuP3os5XuF3mgRis8bWoaKE15wHvSBSqfVREdlyElAcljmX_1rwNrtj6HOv_2juF" alt="6. Topologia de Deployment — Docker Compose Isolado" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/06_deployment_isolamento.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (06_deployment_isolamento.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 06_deployment_isolamento
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 10
+skinparam shadowing false
+
+title Topologia de Deployment — Docker Compose Isolado (news-network 172.28.50.0/24)
+
+node &quot;Host Linux (TZ=America/Sao_Paulo)&quot; {
+  folder &quot;Raiz do Projeto — ./volumes/enl_*&quot; as VOL #FEF9C3 {
+    [enl_rabbitmq | enl_postgres | enl_storage]
+    [enl_celerybeat | enl_trino | enl_trino_catalog]
+    [enl_openmetadata | enl_superset | enl_loki]
+    [enl_spark_* | enl_prometheus_multiproc]
+  }
+
+  package &quot;Serviços Legados Preservados (172.28.50.10 .. .33)&quot; #F1F5F9 {
+    [news_rabbitmq :5672/:15672]
+    [rss_app :8000 | flower :5555]
+    [trino :8080 | spark :7077/:8082/:8083]
+    [prometheus :9090 | grafana :3000]
+  }
+
+  package &quot;Enterprise News Lakehouse — Serviços Exclusivos enl_* (172.28.50.40 .. .48)&quot; #DBEAFE {
+    package &quot;Profile: enl_fundacao (LIVE &amp; HEALTHY)&quot; #DCFCE7 {
+      [enl_rabbitmq\n172.28.50.40\n:5673 / :15673] as RMQ
+      [enl_postgres\n172.28.50.41\n:5433] as PG
+      [enl_storage (RustFS S3)\n172.28.50.42\n:9010 / :9011] as S3
+    }
+    package &quot;Profiles: enl_ingestao | enl_sql | enl_governanca | enl_analytics&quot; #EFF6FF {
+      [enl_celery_worker_rss (.43)\nenl_celery_beat (.44)]
+      [enl_trino (.45 :8085)]
+      [enl_openmetadata (.46 :8585)]
+      [enl_superset (.47 :8088)\nenl_loki (.48 :3100)]
+    }
+  }
+}
+
+RMQ --&gt; VOL : bind mount ./volumes/enl_rabbitmq
+PG --&gt; VOL : bind mount ./volumes/enl_postgres
+S3 --&gt; VOL : bind mount ./volumes/enl_storage
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>7. Diagrama de Classes — Contratos, Protocolos e Serviços Python 3.11</h3>
+          <p class="muted">Hierarquia de protocolos (@runtime_checkable), serviços @final, repositórios operacionais, cliente S3, transformadores Medallion, dbt, OpenMetadata e Superset.</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/07_diagrama_classes.puml" target="_blank">07_diagrama_classes.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/jLTTRjj647xNARReYupAHW0_j1028xPifm7inBNoKXG1CI97qiPBBhsxT1qd0Ng8tg47wKrwadwxIrBKhvK23H2OuixlDxFV35zPHyPLkH8lVamoIJD3EIMf8clPzhvpSyvPb8faqRDtiYW9vs92wTtCwAh8Hbff8xw_3Fyw4XbFgLBkKXVkBS72cyAnwPm7vLIRWetugVFUpYdJlyjY9gQaB7TEGaYdpXavgHo_INKnbayiNlHwJZh5ui9xA8sqBDxoxrPSqHtFTOMV__pnfpYlCqDWOXIJ4_qR8ujKbYIj625GGqvRmMBCva7-_PUs1xsUz5QdbB9uRwYmfJQEVtQkl37QwHJ9YvSlc-UJ4_6v9yGFObBPb4nYEAsCrVtAgA6mpWn4IXDEISsr7OfhAalaEH1EvgmhDnJmTJ0KjmmlA8htScOgHxsltJ1k6QVIQIFrkv8DfL8Nf7Q6eoTGJXWsCvtCORO_PSuIcOMeuF8Y77c7bpWGNyHRNN1GjQGUQ5atFgygmKghHDbz9OqqoKJf-ugbJho_9QS3aLM8dNHYcxmdMgkWhkG4UUtIxZepF9Du1Vb2EvbAiYkEcjT3uQfIyK7zzpTu7NZN7rRCy2FAXiZwzIljInAVBkgZrOGNofcwtw1thkwxAalr72d9-F5kyf5JDqPTQSRFLFCZEuqmOPhxaogzOzUqrvmUk46enHDzxsjOwycCyr8xxxDMhlK6OlB9iVNzMEg1oDbHYzMxe3i-FZKvFN61kW-2_OYTuiRwZd3MJTJ5zloJ156Rb8Qdyd75JFsoCHGZ2YT7HqSVF9g16iI83A27OOFBF9Mps620S2fnGrhyFiCXEk8hBcEGDqbE9IMVA5Vzb79PpE7gXjpy8DnH-XK7MnJJZf_4MBkctmtarjfzp4p1Y_vXfwtBMcWVWnEZYoVUQUuiY7IGr0grChvd4VKAWeTYBUzDYKBCjOmPc6EuZKAZj9Avz8nY4aUFD1HNpU_t-7ck4RsC-QO-EcJPqi8ADZ7gWTXCL3MxHQB5XC9HI9VyuGA26wqaGALRzbS5-3xGEWuvFSfS9wr4vB9uviaVu9FbnF8CzTBhfxN-wZbI99LM2ZaICBGBYNxhAiWEm3pEV4fe2ZOPYgdIv1RvXP-BZDuPiAbdAK3wffXvTFIMweRgDuNjja8JV3k2Xi_DewXHrcX2jPF11eph0XU84oCa0HUYqPC9a-iZeqocBjxy2p-jCpeDvsSuZamKkDlt1lvZ0Oaj0iOhd9p2aM-ks32HIZRnUh2JOGOJECaaCrELSGBPX1Na7rZQVj1L5B8-ZxBw2gIwG3li4AaUOUL0WE5-RRj76-zYF8-p8R77mzrpeXQVStfNQZI6NQhBQF4-MX_VHqP3lIm00D0AmOCfAb2upzKtLjn2C0Xq3iSwgLpQlJGtKPUnG54Rin-5fT4fMqkrKK2PSKD2CWillyLeYsWWZwd6-40PwpoaUi3-k1UkrvoHKcZE_mGj9gYItl5Gd3QFlrHuo2ZZYySIYf410WYk3TKlWR77x1e6xKaNWKMMY3dcjmM2UFXQg-n_1m2TqXOr3HsTpE0NcquTjKriY6Ph9ZxCHHxXli7D-SIT8cvF0dg_99hERIzwAKjMia2VJHmqyjBJLR_P-UgmGZl7g4BWtUlRt7t4qbqb72aTTebJb5LRK5jnZI6HuM1jex3uYa1jvLE09sXYFyD0A-O0CbzYYt4h2v-rcmWnuWma5I3setfX08huqopEO6vPwAKrhmsyRSxN6lOAAb9gs_HgLcPhiUUSuVfd-0GfhCO6Tjz8hsE88-FRfF1x8S0m2DQsrXSEupT0bKbNhoBeWI2IA4JGNsxx6fPHHyp7kSZeDPj01yZfdEnyeibaTbnvwcAtbiv3Y0PBVB8O8bchrcrOt4st5CAwzGsmdcBNTMGNaqxQjHWYLs06QU-7eiRAPzDxp9BSGqYTeTakj-qTYkuw8gixx_96TSjXn7T2giKs3sbSfZqbRp0APW1lJNmJSrnp3dKQ7-ybVGQQELwIxMr9wkZeoydM5N9xXa7jkItbcRJtih4RYs1YDz7kWcSFzTws3KyV7gxkSRj4Dwrbs-GF3_V0PVbhmgjig-AchSdBxqvy-sRmZRgTaVgyviOXTdHqidLA3yDYYyL7X6cuczYyeOqU5bQkFOFrNc43hl25-Yy0" alt="7. Diagrama de Classes — Contratos, Protocolos e Serviços Python 3.11" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/07_diagrama_classes.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (07_diagrama_classes.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 07_diagrama_classes
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 8
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+
+title Enterprise News Lakehouse — Diagrama de Classes (Principais Contratos e Serviços)
+
+interface TransporteHttpProtocolo &lt;&lt;Protocol&gt;&gt; {
+  + buscar_recurso(url: str, cabecalhos: Mapping, timeout: int): RespostaHttpBruta
+}
+
+interface RepositorioOperacionalProtocolo &lt;&lt;Protocol&gt;&gt; {
+  + obter_estado_http(feed_id: str): EstadoHttpFeed | None
+  + salvar_estado_http(estado: EstadoHttpFeed): None
+  + adquirir_bloqueio_feed(feed_id: str, duracao_s: int): bool
+  + liberar_bloqueio_feed(feed_id: str): None
+  + registrar_noticias(feed_id: str, noticias: tuple): tuple[int, int]
+  + registrar_execucao(registro: RegistroExecucaoFeed): None
+  + registrar_dlq(registro: RegistroDlqFeed): None
+}
+
+interface ClienteObjectStorageProtocolo &lt;&lt;Protocol&gt;&gt; {
+  + objeto_existe(bucket: str, chave: str): bool
+  + gravar_objeto_idempotente(bucket, chave, bytes, tipo, meta): tuple[ObjetoS3Armazenado, bool]
+  + ler_objeto(bucket: str, chave: str): ObjetoS3Armazenado
+  + listar_chaves_prefixo(bucket: str, prefixo: str): tuple[str, ...]
+}
+
+class CarregadorConfiguracao &lt;&lt;final&gt;&gt; {
+  + {static} carregar_mapa_yaml(caminho: Path): MapaYaml
+  + {static} carregar_configuracao_rss(caminho: Path): ConfiguracaoRss
+  + {static} carregar_configuracao_fundacao(caminho: Path): ConfiguracaoFundacao
+  + {static} carregar_configuracao_bronze(caminho: Path): ConfiguracaoBronze
+}
+
+class ColetorFeedRss &lt;&lt;final&gt;&gt; {
+  - _configuracao_rss: ConfiguracaoRss
+  - _transporte_http: TransporteHttpProtocolo
+  - _limitador_taxa: LimitadorTaxaDominio
+  + coletar_feed(feed: ConfiguracaoFeedRss, estado: EstadoHttpFeed | None): ResultadoColetaFeed
+}
+
+class PoliticaRetentativa &lt;&lt;final&gt;&gt; {
+  - _maximo_tentativas: int
+  - _recuo_base_segundos: int
+  - _recuo_maximo_segundos: int
+  + calcular_atraso_segundos(tentativa: int, retry_after: float | None): float
+}
+
+class OrquestradorIngestaoRss &lt;&lt;final&gt;&gt; {
+  - _coletor_rss: ColetorFeedRss
+  - _repositorio: RepositorioOperacionalProtocolo
+  - _politica_retentativa: PoliticaRetentativa
+  + construir_agenda_beat(): dict[str, EntradaAgendaBeat]
+  + executar_tarefa_feed(identificador_feed: str): RegistroExecucaoFeed
+  + despachar_grupo_feeds_elegiveis(): RelatorioDespachoLote
+}
+
+class ServicoCamadaBronze &lt;&lt;final&gt;&gt; {
+  - _config: ConfiguracaoBronze
+  - _cliente_s3: ClienteObjectStorageProtocolo
+  - _checkpoints: RepositorioCheckpointsBronzeSql
+  + persistir_lote_bruto(feed, resposta, momento_utc): ResultadoPersistenciaBronze
+  + reprocessar_lote_desde_bronze(id_lote, momento_utc): ResultadoPersistenciaBronze
+}
+
+class TransformadorBronzeSilver &lt;&lt;final&gt;&gt; {
+  - _config: ConfiguracaoMedallion
+  - _cliente_s3: ClienteObjectStorageProtocolo
+  - _avaliador: AvaliadorQualidadeExpectativas
+  + transformar_registros_bronze(id_lote, registros): ResultadoTransformacaoSilver
+}
+
+class TransformadorSilverGold &lt;&lt;final&gt;&gt; {
+  - _config: ConfiguracaoMedallion
+  - _cliente_s3: ClienteObjectStorageProtocolo
+  + processar_camada_gold(resultados_silver): ResultadoTransformacaoGold
+}
+
+class ExecutorDbtAnalitico &lt;&lt;final&gt;&gt; {
+  - _config: ConfiguracaoSql
+  + executar_pipeline_dbt_completo(noticias_silver, resultado_gold): RelatorioExecucaoDbt
+}
+
+class CatalogadorAtivosOpenMetadata &lt;&lt;final&gt;&gt; {
+  + sincronizar_catalogo_e_linhagem(): RelatorioSincronizacaoCatalogo
+  + verificar_caminho_linhagem(origem: str, destino: str): bool
+}
+
+class AvaliadorGovernancaQualidadeLgpd &lt;&lt;final&gt;&gt; {
+  + medir_dimensoes_qualidade(noticias_silver, quarentena): MetricasQualidadeGovernanca
+  + auditar_conformidade_lgpd(registros): RelatorioConformidadeLgpd
+}
+
+class GerenciadorDashboardsSuperset &lt;&lt;final&gt;&gt; {
+  + validar_e_construir_dashboards(resultados_marts): RelatorioDashboardsSuperset
+}
+
+class AvaliadorAlertasOperacionais &lt;&lt;final&gt;&gt; {
+  + avaliar_todos_alertas(estado: EstadoTelemetriaOperacional): tuple[ResultadoAlertaOperacional, ...]
+}
+
+class TransporteHttpRequests &lt;&lt;final&gt;&gt;
+class RepositorioOperacionalSql &lt;&lt;final&gt;&gt;
+class RepositorioOperacionalPostgres &lt;&lt;final&gt;&gt;
+class ClienteObjectStorageMemoriaS3 &lt;&lt;final&gt;&gt;
+class ClienteObjectStorageBoto3S3 &lt;&lt;final&gt;&gt;
+
+TransporteHttpRequests ..|&gt; TransporteHttpProtocolo
+RepositorioOperacionalSql ..|&gt; RepositorioOperacionalProtocolo
+RepositorioOperacionalPostgres ..|&gt; RepositorioOperacionalProtocolo
+ClienteObjectStorageMemoriaS3 ..|&gt; ClienteObjectStorageProtocolo
+ClienteObjectStorageBoto3S3 ..|&gt; ClienteObjectStorageProtocolo
+
+OrquestradorIngestaoRss o-- ColetorFeedRss
+OrquestradorIngestaoRss o-- PoliticaRetentativa
+OrquestradorIngestaoRss --&gt; RepositorioOperacionalProtocolo
+ColetorFeedRss --&gt; TransporteHttpProtocolo
+ServicoCamadaBronze --&gt; ClienteObjectStorageProtocolo
+TransformadorBronzeSilver --&gt; ClienteObjectStorageProtocolo
+TransformadorSilverGold --&gt; ClienteObjectStorageProtocolo
+ExecutorDbtAnalitico ..&gt; TransformadorSilverGold : consome Gold
+GerenciadorDashboardsSuperset ..&gt; ExecutorDbtAnalitico : consome Marts
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+
+    <article class="diagram-card">
+      <div class="diagram-header">
+        <div>
+          <h3>8. Diagrama de Atividade — Fluxo Ponta a Ponta (Ingestão → Analytics)</h3>
+          <p class="muted">Decisões de lock, HTTP 304, backoff/retry, DLQ, quarentena XML, falha parcial/replay Bronze, schema drift, qualidade Great Expectations e auditoria LGPD.</p>
+        </div>
+        <div class="diagram-tools">
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, -0.2)" title="Diminuir zoom">−</button>
+          <span class="zoom-level">100%</span>
+          <button class="zoom-btn" type="button" onclick="ajustarZoomCard(this, 0.2)" title="Aumentar zoom">+</button>
+          <button class="zoom-btn" type="button" onclick="resetarZoomCard(this)" title="Resetar zoom">Reset</button>
+          <button class="zoom-btn zoom-full" type="button" onclick="abrirModalDiagrama(this)" title="Abrir em tela cheia">Tela cheia</button>
+          <a class="badge-link" href="diagramas/08_diagrama_atividade.puml" target="_blank">08_diagrama_atividade.puml</a>
+        </div>
+      </div>
+      <div class="diagram-viewport" data-zoom="1">
+        <img src="https://www.plantuml.com/plantuml/svg/VLRTRXj55BxVfpW82IMG7pTE4KqeiFWdjR0JntOGI9MiyUxnUfhPcStCh9jKkU2A1q0y01KN5KYzGZo1twHFmZUxTjegBRbmjBDdpi_tVUUS_SvvONsPAsfyDKsboAp8nLHukPIfI3dwn2yuPogKa3fobr8N0XOq4ybbPasfqvPHnjAdtUhl7OkKvw9KlckqFnNmqDEUxJlltKAavhdK6Ss5SXn5Ndh5r0bcXPMEwPIVE-gBIrwO4ezlVlcTski4uPtYJOuqH0n1eluVHRSzdR7pgpyDjLYnlQ4lQ2HcC-a7vxTHLMzqr1BMSYOiCIs5WXzBFyU3_bEzbHWzbzb-zc1gdTkx4RdQFewEkb9v2wCvS-e8RhFLwoLBXmkinKnnIe_9svA3SPnUbT9AIyeabyJNYIgTN1egJEq0buR6-Spo-BnFaqcVces6mqqvfwr-k9DALnWTGgXljmaSQDhIg6Wx8ZeQSIPTbSrCcQkIfGbu8E_4MBlwMoTI84B7MjEgppWSTH4O8OYSDqN4m9osdCmhZx1p80iUEnEHqJvWTtvtO58vbvo6IqUTQqxAO77IcT2JoMGuHiGSm7gcliob3rOX_x4NldILoLtgpSOXdHfF6uyXw7k5dCPdqy5PkzVjjUBssHJsnxL9Nyuu65H8fgQ2htvLbK4K2WbX3myU8U-7ZIP-9p9dK_fDT0Xi8UgGmNB2a0d48-XhoiNrrBAtajrTicjGgl0jeP9I1QGXU3EVWqpmKk6f8AjdqaEk0DkKPDaLB0D28pYysOtdUBLzlF4qOf6n3Zhpc_Zrkvg93RcLRKSd8fTw0UFGBDJkdrSwKtkcS7kfkaADuIbLrsy3V1ofEwmGJ8E0Q1FqeD6Winz2sFgy_erkMsYnLD3trkWNC1kLpdV7D6wYujQ2ayl2IEtTzctq5f_natZtuE6NQ2UPJfM1A596_QXYzTfvcPZG5XgTvc3yqw1Fe_6O3lOQg2Js9g-b7ywNgvTeHtDVzITMB2j0RfGHAN4U8DYzAWNa3KWhoQEvKVbZEh-8HvtJIUSqhl3vA3OVQ8NXnGGbS5wOm1DlukrTvu5mYKEt__dUCsVqKuqSNFDeVpyaCgl0sZH1DqWka5S9HHlAgour5A2vhxIZs9V0vWLIJEu0hhdlnlqdyNGOZrgzkBzkYc40rcE-MCPWlY77MMd3472O0slMnirxRVAkoludOklijDM_wBNFZky9Oy2fK4eQJMEfbcpfCpenAeKGVbmFqJ6yOJwthPpxC4m5W7HaPbPcmg_-iH9F-oHrQ1OBiiBK0pqv8cDa3Fex0ClcwymkHlrwr01gL9UMXP99q03cQFKuNGYtW8EENaeHuAZc2K98lTQHezKVz5OawxnhkKt4TRL9H67DKgnUXOtnpMFALw-rp3-WmBxGgrTXHcAodfTLmIctGn4VqT9QickiXi9YMFkDSjqwas1NYVCGwos7l5R_ijkX9dM5H_fC3wajiDy6s5lkVSrbmFxuZXpiaXtG0QUwIXJaX8wxGVSvC3J0fBPoZUo31kKcPOK0wImGXSx9mZ9-y-jl02zqBkDh0FeF1ta87OYwMmA7v6KW5kXvx5hUkD76JtMfr0wLMgBQ7N2YCEomNnQoG5aYIRZmd4wnTKkkd8wbJg3PMeiGoKjbCaDd1Ui1evz3xLiF7b4OcP1Ba88eqshGOhfWyxnOKpVizR0zJuRju7IZnm2UMyoCi5ZRunAYS-mh7s7jLmOnlX6yS26Y5GbI5HA47WtBMQssVFKN5aG2Yw4rEKCK9Gf1alWwCPSI3Bb2QDoVi3gEAXby1qxmJHNz1m00" alt="8. Diagrama de Atividade — Fluxo Ponta a Ponta (Ingestão → Analytics)" loading="lazy"
+             onclick="abrirModalPorImagem(this)"
+             title="Clique para abrir com zoom em tela cheia"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
+        <div class="diagram-fallback" style="display:none;">
+          <p><strong>Visualização offline:</strong> sem acesso ao servidor PlantUML para renderizar o SVG dinamicamente. Abra o código-fonte abaixo ou execute <code>plantuml diagramas/08_diagrama_atividade.puml</code>.</p>
+        </div>
+      </div>
+      <details class="puml-source">
+        <summary>Ver código-fonte PlantUML (08_diagrama_atividade.puml)</summary>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>@startuml 08_diagrama_atividade
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam shadowing false
+
+title Enterprise News Lakehouse — Diagrama de Atividade Ponta a Ponta
+
+|Ingestão Celery + RabbitMQ|
+start
+:Carregar e validar YAML\n(config/g1_rss.yaml);
+:Filtrar feeds elegíveis\n(enabled = true);
+:Adquirir lock exclusivo por feed\n(PostgreSQL TTL 300s);
+if (Lock disponível?) then (não)
+  :Registrar bloqueio de concorrência\n(ErroConcorrenciaFeed);
+  stop
+else (sim)
+  :Consultar ETag / Last-Modified;
+  :Executar GET HTTPS com Rate Limit;
+  if (Status HTTP?) then (304 Not Modified)
+    :Registrar NAO_MODIFICADO_304;
+    :Liberar lock do feed;
+    stop
+  elseif (429 / 503 / Timeout) then (falha)
+    if (Tentativa &lt; max_retries?) then (sim)
+      :Calcular backoff exponencial + jitter\n(ou respeitar Retry-After);
+      :Reagendar tentativa;
+    else (não)
+      :Encaminhar para DLQ\n(enl.ops.dlq / enl.dlx);
+      :Liberar lock do feed;
+      stop
+    endif
+  else (200 OK)
+  endif
+endif
+
+|Camada Bronze (RustFS S3 + Checkpoints)|
+:Calcular SHA-256 e id_lote determinístico;
+:Analisar XML RSS 2.0 / Atom;
+if (XML válido?) then (não)
+  :Gravar payload em enl-quarentena\n(Estado = QUARENTENA);
+  :Liberar lock do feed;
+  stop
+else (sim)
+  :PUT idempotente payload.xml + itens/*.json\nem s3://enl-bronze;
+  if (Falha parcial no meio do lote?) then (sim)
+    :Atualizar checkpoint para FALHA_PARCIAL;
+    :Permitir replay seguro desde Bronze S3;
+    stop
+  else (não)
+    :Atualizar checkpoint para CONCLUIDO;
+  endif
+endif
+
+|Medallion Silver &amp; Gold|
+:Validar Schema Drift\n(campos obrigatórios / inesperados);
+:Limpar HTML, normalizar URL HTTPS\ne deduplicar por dedup_hash;
+:Enviar registros inválidos à quarentena Silver;
+if (Taxa de aprovação &gt;= mínimo?) then (não)
+  :Lançar ErroQualidadeDados;
+  stop
+else (sim)
+  :Gravar Silver Parquet em enl-silver;
+  :Gerar 4 Dimensões, 3 Fatos e 5 Data Marts\nem s3://enl-gold;
+endif
+
+|SQL, Governança &amp; Analytics|
+:Materializar 10 modelos dbt\n(staging → intermediate → marts);
+:Executar 4 tipos de testes dbt\n(not_null, unique, relationships, accepted_values);
+:Sincronizar catálogo OpenMetadata (19 ativos)\ne auditar minimização PII (LGPD);
+:Validar 5 Dashboards Superset\ne avaliar 5 Alertas Operacionais;
+:Publicar métricas Prometheus, logs Loki e spans OTel;
+stop
+@enduml
+</code></pre>
+        </div>
+      </details>
+    </article>
+    
+    </section>
+
+    <section id="instrucoes-uso">
+      <h2>3. Instruções de Uso Passo a Passo</h2>
+
+      <div class="card">
+        <h3>3.1 Preparação de Ambiente e Segredos</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code># 1. Copie o modelo de variáveis de ambiente (nunca versione .env no Git)
+cp .env.example .env
+
+# 2. Valide a sintaxe do Docker Compose com todos os perfis
+docker compose --profile '*' config --quiet</code></pre>
+        </div>
+
+        <h3>3.2 Subir a Fundação Isolada (preservando serviços legados)</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code># Sobe apenas enl_rabbitmq (:5673/:15673), enl_postgres (:5433) e enl_storage (:9010/:9011)
+docker compose --profile enl_fundacao up -d --no-recreate enl_rabbitmq enl_postgres enl_storage
+
+# Verificar status e healthchecks
+docker compose --profile enl_fundacao ps</code></pre>
+        </div>
+
+        <h3>3.3 Executar a CLI Oficial do Enterprise News Lakehouse</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code># Inspecionar Docker Compose, isolamento enl_* e garantir ./volumes/enl_*
+PYTHONPATH=src .venv/bin/python -m enterprise_news inspecionar-fundacao
+
+# Simular escala com 100 feeds RSS (200 OK, 429+retry, 304, DLQ e idempotência)
+PYTHONPATH=src .venv/bin/python -m enterprise_news simular-escala --feeds 100
+
+# Validação completa ponta a ponta (RSS → Bronze → Silver → Gold → Trino/dbt → OpenMetadata → Superset)
+PYTHONPATH=src .venv/bin/python -m enterprise_news validar-e2e</code></pre>
+        </div>
+
+        <h3>3.4 Executar Qualidade de Código e Suíte de Testes</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code># Lint e checagem de anotações
+.venv/bin/ruff check src/ tests/
+
+# Verificação estática estrita (zero Any)
+.venv/bin/mypy
+
+# Suíte completa de 41 testes (Etapas 1 a 8 + Conectores reais e CLI)
+.venv/bin/python -m pytest -v</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="uso-trino">
+      <h2>4. Uso do Trino (<code>enl_trino</code> — Catálogos, DDL e Consultas SQL)</h2>
+      <div class="card">
+        <p>O serviço exclusivo <code>enl_trino</code> (<code>trinodb/trino:484</code>, profile <code>enl_sql</code>, IP <code>172.28.50.45</code>) expõe a porta <code>127.0.0.1:8085</code> sem colidir com o Trino legado (<code>:8080</code>). Seus catálogos ficam montados somente-leitura em <code>./volumes/enl_trino_catalog</code> apontando para o object storage S3 <code>http://enl_storage:9000</code> em formato <code>PARQUET</code>.</p>
+
+        <table>
+          <thead>
+            <tr><th>Parâmetro</th><th>Valor Exclusivo ENL</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Web UI / Endpoint HTTP</td><td><code>http://127.0.0.1:8085</code> (healthcheck: <code>/v1/info</code>)</td></tr>
+            <tr><td>Usuário analítico</td><td><code>enl_analitico</code></td></tr>
+            <tr><td>Catálogo Silver</td><td><code>enl_silver</code> (schema <code>noticias_limpas</code> • bucket <code>s3://enl-silver</code>)</td></tr>
+            <tr><td>Catálogo Gold</td><td><code>enl_gold</code> (schema <code>marts_analiticos</code> • bucket <code>s3://enl-gold</code>)</td></tr>
+            <tr><td>URI SQLAlchemy (Superset)</td><td><code>trino://enl_analitico@enl_trino:8085/enl_gold/marts_analiticos</code></td></tr>
+          </tbody>
+        </table>
+
+        <h3>4.1 Subir e Conectar via Trino CLI</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code># 1. Subir enl_trino (requer enl_storage healthy do profile enl_fundacao)
+docker compose --profile enl_fundacao --profile enl_sql up -d --no-recreate enl_trino
+
+# 2. Verificar saúde do coordenador Trino
+curl -sf http://127.0.0.1:8085/v1/info
+
+# 3. Abrir sessão interativa no Trino CLI dentro do container
+docker exec -it enl_trino trino --server http://127.0.0.1:8080 --user enl_analitico
+
+# 4. Inspecionar catálogos e schemas isolados
+SHOW CATALOGS;
+SHOW SCHEMAS FROM enl_silver;
+SHOW SCHEMAS FROM enl_gold;
+SHOW TABLES FROM enl_gold.marts_analiticos;</code></pre>
+        </div>
+
+        <h3>4.2 DDL de Tabelas Externas Parquet no S3 (gerado por <code>GerenciadorCatalogosTrino</code>)</h3>
+        <div class="grid-2">
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+            <pre><code>CREATE TABLE IF NOT EXISTS enl_silver.noticias_limpas.silver_noticias_limpas (
+    dedup_hash VARCHAR,
+    batch_id VARCHAR,
+    feed_id VARCHAR,
+    guid VARCHAR,
+    title VARCHAR,
+    canonical_url VARCHAR,
+    summary VARCHAR,
+    primary_category VARCHAR,
+    language_code VARCHAR,
+    published_at_utc VARCHAR,
+    collected_at_utc VARCHAR,
+    processed_at_utc VARCHAR
+) WITH (
+    format = &#x27;PARQUET&#x27;,
+    external_location = &#x27;s3://enl-silver/silver/noticias_limpas/&#x27;
+);</code></pre>
+          </div>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+            <pre><code>CREATE TABLE IF NOT EXISTS enl_gold.marts_analiticos.mart_volume_diario (
+    date_key INTEGER,
+    full_date_iso VARCHAR,
+    total_news BIGINT,
+    distinct_sources BIGINT,
+    distinct_categories BIGINT
+) WITH (
+    format = &#x27;PARQUET&#x27;,
+    external_location = &#x27;s3://enl-gold/gold/marts/mart_volume_diario/&#x27;
+);</code></pre>
+          </div>
+        </div>
+
+        <h3>4.3 Consultas Analíticas e <code>EXPLAIN</code> nos 5 Data Marts Gold</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>-- 1. Volume diário de notícias e fontes distintas
+SELECT date_key, full_date_iso, total_news, distinct_sources, distinct_categories
+FROM enl_gold.marts_analiticos.mart_volume_diario
+ORDER BY date_key DESC;
+
+-- 2. Desempenho e taxa de aceitação por feed RSS
+SELECT feed_id, total_batches, total_accepted_news, total_quarantined, acceptance_rate
+FROM enl_gold.marts_analiticos.mart_desempenho_fontes
+ORDER BY acceptance_rate ASC;
+
+-- 3. Distribuição editorial por categoria (%)
+SELECT category_name, total_news, percentage_share
+FROM enl_gold.marts_analiticos.mart_distribuicao_categorias
+ORDER BY total_news DESC;
+
+-- 4. Frescor / latência de ingestão por feed (segundos)
+SELECT feed_id, latest_published_at_utc, latest_collected_at_utc, avg_ingestion_lag_seconds
+FROM enl_gold.marts_analiticos.mart_frescor_ingestao
+ORDER BY avg_ingestion_lag_seconds DESC;
+
+-- 5. Qualidade de dados por lote (Great Expectations)
+SELECT batch_id, pass_rate, total_valid_records, total_quarantined_records, quality_status
+FROM enl_gold.marts_analiticos.mart_qualidade_dados
+ORDER BY batch_id DESC;
+
+-- Inspecionar plano de execução (EXPLAIN) no Trino
+EXPLAIN SELECT * FROM enl_gold.marts_analiticos.mart_volume_diario;</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="configuracao-yaml">
+      <h2>5. Configuração YAML — 1 ou Múltiplos Feeds RSS</h2>
+      <div class="card">
+        <p>Toda configuração variável reside em <code>config/*.yaml</code> (sem hardcoded no código Python). Para adicionar novos feeds RSS do G1 (até o limite configurado de 100 feeds), basta acrescentar itens em <code>rss.feeds</code> no arquivo <code>config/g1_rss.yaml</code>:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+          <pre><code>rss:
+  source: g1
+  enabled: true
+  default_interval_minutes: 60
+  queue: enl.rss.ingestion
+  dlq_queue: enl.ops.dlq
+  dlx_exchange: enl.dlx
+  feeds:
+    - id: g1_principal
+      name: G1 — Principal
+      url: https://g1.globo.com/rss/g1/
+      enabled: true
+      category: noticias
+      language: pt-BR
+    - id: g1_economia
+      name: G1 — Economia
+      url: https://g1.globo.com/rss/g1/economia/
+      enabled: true
+      category: economia
+      language: pt-BR
+      interval_minutes: 30</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="exemplos-resultados">
+      <h2>6. Exemplos Reais de Resultados</h2>
+      <p class="muted">As saídas abaixo foram geradas diretamente pela execução real do código em <code>src/enterprise_news/</code> nesta máquina.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>5.1 Saída CLI — <code>validar-e2e</code> (100 Feeds Ponta a Ponta)</h3>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+            <pre><code>{
+  &quot;status&quot;: &quot;OK&quot;,
+  &quot;aprovado_ponta_a_ponta&quot;: true,
+  &quot;total_feeds_simulados&quot;: 100,
+  &quot;feeds_sucesso_200&quot;: 95,
+  &quot;feeds_recuperados_apos_retry&quot;: 5,
+  &quot;feeds_nao_modificados_304&quot;: 3,
+  &quot;feeds_encaminhados_dlq&quot;: 2,
+  &quot;noticias_unicas_silver_gold&quot;: 190,
+  &quot;modelos_dbt_materializados&quot;: 10,
+  &quot;dashboards_superset_validados&quot;: 5,
+  &quot;ativos_openmetadata&quot;: 19,
+  &quot;arestas_linhagem&quot;: 22,
+  &quot;minimizacao_lgpd_conforme&quot;: true
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>5.2 Data Mart 1 — <code>mart_volume_diario</code></h3>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+            <pre><code>[
+  {
+    &quot;date_key&quot;: 20261128,
+    &quot;full_date_iso&quot;: &quot;2026-11-28&quot;,
+    &quot;total_news&quot;: 190,
+    &quot;distinct_sources&quot;: 95,
+    &quot;distinct_categories&quot;: 5
+  }
+]</code></pre>
+          </div>
+          <h3>5.3 Data Mart 5 — <code>mart_qualidade_dados</code></h3>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+            <pre><code>[
+  {
+    &quot;batch_id&quot;: &quot;lote_escala_100&quot;,
+    &quot;pass_rate&quot;: 1.0,
+    &quot;total_valid_records&quot;: 190,
+    &quot;total_quarantined_records&quot;: 0,
+    &quot;quality_status&quot;: &quot;SAUDAVEL&quot;
+  }
+]</code></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>5.4 Data Mart 3 — <code>mart_distribuicao_categorias</code></h3>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+            <pre><code>[
+  {
+    &quot;category_name&quot;: &quot;Ciência&quot;,
+    &quot;total_news&quot;: 38,
+    &quot;percentage_share&quot;: 20.0
+  },
+  {
+    &quot;category_name&quot;: &quot;Economia&quot;,
+    &quot;total_news&quot;: 38,
+    &quot;percentage_share&quot;: 20.0
+  },
+  {
+    &quot;category_name&quot;: &quot;Mundo&quot;,
+    &quot;total_news&quot;: 38,
+    &quot;percentage_share&quot;: 20.0
+  },
+  {
+    &quot;category_name&quot;: &quot;Política&quot;,
+    &quot;total_news&quot;: 38,
+    &quot;percentage_share&quot;: 20.0
+  },
+  {
+    &quot;category_name&quot;: &quot;Tecnologia&quot;,
+    &quot;total_news&quot;: 38,
+    &quot;percentage_share&quot;: 20.0
+  }
+]</code></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>5.5 Planos <code>EXPLAIN</code> das 5 Consultas Analíticas</h3>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copiarCodigo(this)">Copiar</button>
+            <pre><code>[
+  {
+    &quot;consulta&quot;: &quot;volume_diario&quot;,
+    &quot;mart&quot;: &quot;mart_volume_diario&quot;,
+    &quot;plano&quot;: [
+      &quot;SCAN mart_volume_diario&quot;
+    ]
+  },
+  {
+    &quot;consulta&quot;: &quot;desempenho_fontes&quot;,
+    &quot;mart&quot;: &quot;mart_desempenho_fontes&quot;,
+    &quot;plano&quot;: [
+      &quot;SCAN mart_desempenho_fontes&quot;
+    ]
+  },
+  {
+    &quot;consulta&quot;: &quot;distribuicao_categorias&quot;,
+    &quot;mart&quot;: &quot;mart_distribuicao_categorias&quot;,
+    &quot;plano&quot;: [
+      &quot;SCAN mart_distribuicao_categorias&quot;
+    ]
+  },
+  {
+    &quot;consulta&quot;: &quot;frescor_ingestao&quot;,
+    &quot;mart&quot;: &quot;mart_frescor_ingestao&quot;,
+    &quot;plano&quot;: [
+      &quot;SCAN mart_frescor_ingestao&quot;
+    ]
+  },
+  {
+    &quot;consulta&quot;: &quot;qualidade_dados&quot;,
+    &quot;mart&quot;: &quot;mart_qualidade_dados&quot;,
+    &quot;plano&quot;: [
+      &quot;SCAN mart_qualidade_dados&quot;
+    ]
+  }
+]</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="smoke-live">
+      <h2>7. Evidências Reais dos Smoke Tests Live (<code>enl_fundacao</code>)</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>Container</th><th>Status</th><th>Portas Host</th><th>Evidência Validada</th><th>Volume na Raiz</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>enl_rabbitmq</code></td>
+              <td><span class="pill">healthy</span></td>
+              <td><code>127.0.0.1:5673</code> / <code>15673</code></td>
+              <td>vhost <code>enl_vhost</code> listado; Management UI <code>HTTP 200</code></td>
+              <td><code>./volumes/enl_rabbitmq</code></td>
+            </tr>
+            <tr>
+              <td><code>enl_postgres</code></td>
+              <td><span class="pill">healthy</span></td>
+              <td><code>127.0.0.1:5433</code></td>
+              <td>Banco <code>enl_operacional</code> ativo; <code>TZ=America/Sao_Paulo</code></td>
+              <td><code>./volumes/enl_postgres</code></td>
+            </tr>
+            <tr>
+              <td><code>enl_storage</code></td>
+              <td><span class="pill">healthy</span></td>
+              <td><code>127.0.0.1:9010</code> / <code>9011</code></td>
+              <td><code>GET /health</code> retornou <code>HTTP 200</code>; S3 API ativa</td>
+              <td><code>./volumes/enl_storage</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="runbooks">
+      <h2>8. Runbooks Operacionais e Conformidade LGPD</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>Cenário</th><th>Ação Operacional Recomendada</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Feed encaminhado para DLQ (<code>enl.ops.dlq</code>)</td><td>Consultar motivo em <code>enl_registros_dlq</code>, validar URL HTTPS do feed em <code>config/g1_rss.yaml</code> e reexecutar tarefa isolada.</td></tr>
+            <tr><td>Worker interrompido no meio do lote Bronze</td><td>Listar lotes em <code>FALHA_PARCIAL</code> via <code>RepositorioCheckpointsBronzeSql.listar_lotes_incompletos()</code> e acionar <code>reprocessar_lote_desde_bronze(id_lote)</code>.</td></tr>
+            <tr><td>Schema drift detectado (<code>ErroDerivaSchema</code>)</td><td>Inspecionar payload original em <code>s3://enl-bronze</code>, atualizar <code>config/camadas_medallion.yaml</code> e reprocessar a partição.</td></tr>
+            <tr><td>Exposição de PII / violação LGPD</td><td>Bloqueio automático via <code>ErroConformidadeLgpd</code> e <code>ErroDashboardSuperset</code>; expurgar objeto em quarentena e auditar mapeamento.</td></tr>
+            <tr><td>Retenção por camada</td><td>Bronze: <strong>365 dias</strong> • Quarentena: <strong>90 dias</strong> • Silver: <strong>730 dias</strong> • Gold: <strong>1825 dias</strong>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="modal-diagrama" class="modal-overlay" onclick="fecharModalSeFundo(event)">
+    <div class="modal-bar">
+      <div id="modal-titulo" class="modal-title">Diagrama</div>
+      <div class="diagram-tools">
+        <button class="zoom-btn" type="button" onclick="ajustarZoomModal(-0.25)">−</button>
+        <span id="modal-zoom-label" class="zoom-level">100%</span>
+        <button class="zoom-btn" type="button" onclick="ajustarZoomModal(0.25)">+</button>
+        <button class="zoom-btn" type="button" onclick="resetarZoomModal()">Reset</button>
+        <button class="zoom-btn" type="button" onclick="fecharModalDiagrama()">Fechar (ESC)</button>
+      </div>
+    </div>
+    <div id="modal-stage" class="modal-stage">
+      <img id="modal-img" src="" alt="Diagrama ampliado" />
+    </div>
+  </div>
+
+  <script>
+    function copiarCodigo(botao) {
+      const pre = botao.parentElement.querySelector("pre");
+      navigator.clipboard.writeText(pre.innerText).then(() => {
+        const textoOriginal = botao.innerText;
+        botao.innerText = "Copiado!";
+        setTimeout(() => { botao.innerText = textoOriginal; }, 1500);
+      });
+    }
+
+    function aplicarZoomCard(card, novoZoom) {
+      const zoom = Math.min(3.0, Math.max(0.4, Math.round(novoZoom * 100) / 100));
+      const viewport = card.querySelector(".diagram-viewport");
+      const img = viewport.querySelector("img");
+      const label = card.querySelector(".zoom-level");
+      viewport.dataset.zoom = String(zoom);
+      img.style.width = (zoom * 100) + "%";
+      img.style.maxWidth = "none";
+      label.textContent = Math.round(zoom * 100) + "%";
+    }
+
+    function ajustarZoomCard(botao, delta) {
+      const card = botao.closest(".diagram-card");
+      const atual = parseFloat(card.querySelector(".diagram-viewport").dataset.zoom || "1");
+      aplicarZoomCard(card, atual + delta);
+    }
+
+    function resetarZoomCard(botao) {
+      const card = botao.closest(".diagram-card");
+      const viewport = card.querySelector(".diagram-viewport");
+      const img = viewport.querySelector("img");
+      viewport.dataset.zoom = "1";
+      img.style.width = "";
+      img.style.maxWidth = "100%";
+      card.querySelector(".zoom-level").textContent = "100%";
+    }
+
+    const estadoModal = { zoom: 1, panX: 0, panY: 0, arrastando: false, startX: 0, startY: 0 };
+    const modalEl = document.getElementById("modal-diagrama");
+    const modalImg = document.getElementById("modal-img");
+    const modalTitle = document.getElementById("modal-titulo");
+    const modalZoomLabel = document.getElementById("modal-zoom-label");
+    const modalStage = document.getElementById("modal-stage");
+
+    function atualizarTransformModal() {
+      modalImg.style.transform =
+        `translate(${estadoModal.panX}px, ${estadoModal.panY}px) scale(${estadoModal.zoom})`;
+      modalZoomLabel.textContent = Math.round(estadoModal.zoom * 100) + "%";
+    }
+
+    function abrirModalPorImagem(img) {
+      modalImg.src = img.src;
+      modalTitle.textContent = img.alt || "Diagrama";
+      estadoModal.zoom = 1;
+      estadoModal.panX = 0;
+      estadoModal.panY = 0;
+      atualizarTransformModal();
+      modalEl.classList.add("aberto");
+      document.body.style.overflow = "hidden";
+    }
+
+    function abrirModalDiagrama(botao) {
+      const card = botao.closest(".diagram-card");
+      const img = card.querySelector(".diagram-viewport img");
+      if (img) abrirModalPorImagem(img);
+    }
+
+    function ajustarZoomModal(delta) {
+      estadoModal.zoom = Math.min(4.0, Math.max(0.3, Math.round((estadoModal.zoom + delta) * 100) / 100));
+      atualizarTransformModal();
+    }
+
+    function resetarZoomModal() {
+      estadoModal.zoom = 1;
+      estadoModal.panX = 0;
+      estadoModal.panY = 0;
+      atualizarTransformModal();
+    }
+
+    function fecharModalDiagrama() {
+      modalEl.classList.remove("aberto");
+      document.body.style.overflow = "";
+    }
+
+    function fecharModalSeFundo(evento) {
+      if (evento.target === modalStage) fecharModalDiagrama();
+    }
+
+    modalStage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      ajustarZoomModal(e.deltaY < 0 ? 0.15 : -0.15);
+    }, { passive: false });
+
+    modalStage.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      estadoModal.arrastando = true;
+      estadoModal.startX = e.clientX - estadoModal.panX;
+      estadoModal.startY = e.clientY - estadoModal.panY;
+      modalStage.classList.add("arrastando");
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!estadoModal.arrastando) return;
+      estadoModal.panX = e.clientX - estadoModal.startX;
+      estadoModal.panY = e.clientY - estadoModal.startY;
+      atualizarTransformModal();
+    });
+
+    window.addEventListener("mouseup", () => {
+      estadoModal.arrastando = false;
+      modalStage.classList.remove("arrastando");
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && modalEl.classList.contains("aberto")) fecharModalDiagrama();
+    });
+  </script>
+</body>
+</html>

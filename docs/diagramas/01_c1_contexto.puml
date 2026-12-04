@@ -1,0 +1,22 @@
+@startuml 01_c1_contexto
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam roundcorner 12
+skinparam shadowing false
+
+title Enterprise News Lakehouse — C4 Nível 1 (Contexto do Sistema)
+
+actor "Engenheiro de Dados / SRE" as Eng #E0F2FE
+actor "Analista de BI / Negócios" as Analista #E0F2FE
+actor "Steward de Dados / DPO" as Steward #E0F2FE
+
+rectangle "Feeds RSS Públicos do G1\n(1 a 100 feeds HTTPS configuráveis)" as G1 #FEF3C7
+
+rectangle "Enterprise News Lakehouse\n(Bronze / Silver / Gold)\n\nIngestão assíncrona Celery/RabbitMQ,\nObject Storage S3, PySpark, Trino, dbt Core,\nOpenMetadata, Superset e Observabilidade" as ENL #DBEAFE
+
+G1 -right-> ENL : XML / RSS 2.0\n(Conditional GET ETag / Last-Modified)
+Eng -down-> ENL : Configuração YAML,\nCLI e Runbooks Operacionais
+Analista -up-> ENL : Consultas SQL (Trino)\ne 5 Dashboards (Superset)
+Steward -up-> ENL : Catálogo, Glossário,\nLinhagem e Auditoria LGPD
+@enduml

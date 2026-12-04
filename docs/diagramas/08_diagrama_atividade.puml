@@ -1,0 +1,74 @@
+@startuml 08_diagrama_atividade
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Inter
+skinparam shadowing false
+
+title Enterprise News Lakehouse — Diagrama de Atividade Ponta a Ponta
+
+|Ingestão Celery + RabbitMQ|
+start
+:Carregar e validar YAML\n(config/g1_rss.yaml);
+:Filtrar feeds elegíveis\n(enabled = true);
+:Adquirir lock exclusivo por feed\n(PostgreSQL TTL 300s);
+if (Lock disponível?) then (não)
+  :Registrar bloqueio de concorrência\n(ErroConcorrenciaFeed);
+  stop
+else (sim)
+  :Consultar ETag / Last-Modified;
+  :Executar GET HTTPS com Rate Limit;
+  if (Status HTTP?) then (304 Not Modified)
+    :Registrar NAO_MODIFICADO_304;
+    :Liberar lock do feed;
+    stop
+  elseif (429 / 503 / Timeout) then (falha)
+    if (Tentativa < max_retries?) then (sim)
+      :Calcular backoff exponencial + jitter\n(ou respeitar Retry-After);
+      :Reagendar tentativa;
+    else (não)
+      :Encaminhar para DLQ\n(enl.ops.dlq / enl.dlx);
+      :Liberar lock do feed;
+      stop
+    endif
+  else (200 OK)
+  endif
+endif
+
+|Camada Bronze (RustFS S3 + Checkpoints)|
+:Calcular SHA-256 e id_lote determinístico;
+:Analisar XML RSS 2.0 / Atom;
+if (XML válido?) then (não)
+  :Gravar payload em enl-quarentena\n(Estado = QUARENTENA);
+  :Liberar lock do feed;
+  stop
+else (sim)
+  :PUT idempotente payload.xml + itens/*.json\nem s3://enl-bronze;
+  if (Falha parcial no meio do lote?) then (sim)
+    :Atualizar checkpoint para FALHA_PARCIAL;
+    :Permitir replay seguro desde Bronze S3;
+    stop
+  else (não)
+    :Atualizar checkpoint para CONCLUIDO;
+  endif
+endif
+
+|Medallion Silver & Gold|
+:Validar Schema Drift\n(campos obrigatórios / inesperados);
+:Limpar HTML, normalizar URL HTTPS\ne deduplicar por dedup_hash;
+:Enviar registros inválidos à quarentena Silver;
+if (Taxa de aprovação >= mínimo?) then (não)
+  :Lançar ErroQualidadeDados;
+  stop
+else (sim)
+  :Gravar Silver Parquet em enl-silver;
+  :Gerar 4 Dimensões, 3 Fatos e 5 Data Marts\nem s3://enl-gold;
+endif
+
+|SQL, Governança & Analytics|
+:Materializar 10 modelos dbt\n(staging → intermediate → marts);
+:Executar 4 tipos de testes dbt\n(not_null, unique, relationships, accepted_values);
+:Sincronizar catálogo OpenMetadata (19 ativos)\ne auditar minimização PII (LGPD);
+:Validar 5 Dashboards Superset\ne avaliar 5 Alertas Operacionais;
+:Publicar métricas Prometheus, logs Loki e spans OTel;
+stop
+@enduml

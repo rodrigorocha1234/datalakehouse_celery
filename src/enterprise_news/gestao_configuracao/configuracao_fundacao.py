@@ -1,6 +1,5 @@
-"""Modelos de configuração estrutural da fundação e diretórios de volumes."""
+"""Modelos de configuração de fundação, isolamento e volumes persistentes."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import final
@@ -12,121 +11,143 @@ from enterprise_news.nucleo_dominio.excecoes_dominio import ErroValidacaoConfigu
 @final
 @dataclass(frozen=True)
 class ConfiguracaoVolumes:
-    """Política de diretórios persistentes de bind mount na raiz do projeto."""
+    """Contrato de validação de volumes bind persistentes sob a raiz do projeto."""
 
     raiz_volumes: str
     prefixo_volumes: str
     diretorios_obrigatorios: tuple[str, ...]
 
-    def validar_caminhos_raiz(self, diretorio_raiz_projeto: Path) -> tuple[Path, ...]:
-        """Valida que todos os diretórios de volume pertencem a ./volumes/enl_* na raiz."""
-        raiz_resolvida = diretorio_raiz_projeto.resolve()
-        pasta_volumes_esperada = (raiz_resolvida / "volumes").resolve()
-        caminhos_validados: list[Path] = []
+    def __post_init__(self) -> None:
+        if not self.raiz_volumes.strip():
+            raise ErroValidacaoConfiguracao("O diretório raiz de volumes não pode ser vazio.")
+        if not self.prefixo_volumes.strip():
+            raise ErroValidacaoConfiguracao("O prefixo de volumes não pode ser vazio.")
+        if not self.diretorios_obrigatorios:
+            raise ErroValidacaoConfiguracao(
+                "A lista de diretórios obrigatórios de volumes não pode ser vazia."
+            )
 
-        for caminho_relativo in self.diretorios_obrigatorios:
-            if not caminho_relativo.startswith("./volumes/enl_"):
+    def validar_caminhos_raiz(self, diretorio_raiz: Path) -> tuple[Path, ...]:
+        """Valida que todos os volumes ficam sob `<raiz>/volumes/enl_*`."""
+        raiz_resolvida = diretorio_raiz.resolve()
+        pasta_volumes = (raiz_resolvida / self.raiz_volumes).resolve()
+
+        if not pasta_volumes.is_relative_to(raiz_resolvida):
+            raise ErroValidacaoConfiguracao(
+                f"Raiz de volumes '{self.raiz_volumes}' escapa da raiz do projeto."
+            )
+
+        caminhos_validados: list[Path] = []
+        for caminho_bruto in self.diretorios_obrigatorios:
+            caminho_candidato = Path(caminho_bruto)
+            if caminho_candidato.is_absolute():
                 raise ErroValidacaoConfiguracao(
-                    f"Volume '{caminho_relativo}' inválido: deve iniciar com './volumes/enl_'."
+                    f"Volume '{caminho_bruto}' não pode ser caminho absoluto; "
+                    f"use caminho relativo sob '{self.raiz_volumes}'."
                 )
-            caminho_absoluto = (raiz_resolvida / caminho_relativo).resolve()
-            if caminho_absoluto.parent != pasta_volumes_esperada:
+
+            caminho_resolvido = (raiz_resolvida / caminho_candidato).resolve()
+            if not caminho_resolvido.is_relative_to(pasta_volumes):
                 raise ErroValidacaoConfiguracao(
-                    f"Volume '{caminho_relativo}' escapa do diretório './volumes' da raiz."
+                    f"Volume '{caminho_bruto}' está fora da raiz de volumes '{pasta_volumes}'."
                 )
-            if not caminho_absoluto.name.startswith(self.prefixo_volumes):
+            if caminho_resolvido.parent != pasta_volumes:
                 raise ErroValidacaoConfiguracao(
-                    f"Volume '{caminho_absoluto.name}' não respeita o prefixo "
-                    f"'{self.prefixo_volumes}'."
+                    f"Volume '{caminho_bruto}' deve ser subdiretório direto de '{pasta_volumes}'."
                 )
-            caminhos_validados.append(caminho_absoluto)
+            if not caminho_resolvido.name.startswith(self.prefixo_volumes):
+                raise ErroValidacaoConfiguracao(
+                    f"Volume '{caminho_bruto}' deve iniciar com o prefixo '{self.prefixo_volumes}'."
+                )
+            caminhos_validados.append(caminho_resolvido)
+
         return tuple(caminhos_validados)
 
 
 @final
+@dataclass(frozen=True)
+class ConfiguracaoArmazenamento:
+    """Configuração de buckets e endpoint S3 do object storage exclusivo."""
+
+    endpoint_interno: str
+    regiao: str
+    bucket_bronze: str
+    bucket_silver: str
+    bucket_gold: str
+    bucket_quarentena: str
+
+    def __post_init__(self) -> None:
+        validar_url_http(self.endpoint_interno, "armazenamento_objetos.endpoint_interno")
+        for nome_bucket in (
+            self.bucket_bronze,
+            self.bucket_silver,
+            self.bucket_gold,
+            self.bucket_quarentena,
+        ):
+            if not nome_bucket.startswith("enl-"):
+                raise ErroValidacaoConfiguracao(
+                    f"Bucket '{nome_bucket}' deve começar com o prefixo exclusivo 'enl-'."
+                )
+
+
+@final
+@dataclass(frozen=True)
+class ConfiguracaoFilas:
+    """Configuração das filas exclusivas Celery no RabbitMQ."""
+
+    fila_ingestao: str
+    fila_bronze: str
+    fila_silver: str
+    fila_gold: str
+    fila_monitoramento: str
+    fila_dlq: str
+
+    def __post_init__(self) -> None:
+        for fila in (
+            self.fila_ingestao,
+            self.fila_bronze,
+            self.fila_silver,
+            self.fila_gold,
+            self.fila_monitoramento,
+            self.fila_dlq,
+        ):
+            if not fila.startswith("enl."):
+                raise ErroValidacaoConfiguracao(
+                    f"Fila Celery '{fila}' deve começar com o prefixo exclusivo 'enl.'."
+                )
+
+
+@final
+@dataclass(frozen=True)
 class ConfiguracaoFundacao:
-    """Configuração estrutural e de isolamento da Etapa 1."""
+    """Configuração consolidada da Etapa 1 — Inspeção e Fundação."""
 
-    def __init__(
-        self,
-        nome_projeto: str,
-        ambiente: str,
-        fuso_horario_servicos: str,
-        fuso_horario_analitico: str,
-        prefixo_filas: str,
-        prefixo_servicos: str,
-        vhost_rabbitmq: str,
-        endpoint_armazenamento: str,
-        filas_celery: Mapping[str, str],
-        configuracao_volumes: ConfiguracaoVolumes,
-    ) -> None:
-        self._nome_projeto = nome_projeto
-        self._ambiente = ambiente
-        self._fuso_horario_servicos = fuso_horario_servicos
-        self._fuso_horario_analitico = fuso_horario_analitico
-        self._prefixo_filas = prefixo_filas
-        self._prefixo_servicos = prefixo_servicos
-        self._vhost_rabbitmq = vhost_rabbitmq
-        self._endpoint_armazenamento = endpoint_armazenamento
-        self._filas_celery = dict(filas_celery)
-        self._configuracao_volumes = configuracao_volumes
-        self.__validar_invariantes()
+    nome_projeto: str
+    ambiente: str
+    fuso_horario_servicos: str
+    fuso_horario_analitico: str
+    prefixo_filas: str
+    prefixo_servicos: str
+    vhost_rabbitmq: str
+    rede_docker: str
+    configuracao_volumes: ConfiguracaoVolumes
+    armazenamento_objetos: ConfiguracaoArmazenamento
+    filas_celery: ConfiguracaoFilas
 
-    def __validar_invariantes(self) -> None:
-        if self._fuso_horario_servicos != "America/Sao_Paulo":
+    def __post_init__(self) -> None:
+        if self.fuso_horario_servicos != "America/Sao_Paulo":
             raise ErroValidacaoConfiguracao(
-                "O fuso horário dos serviços deve ser obrigatoriamente 'America/Sao_Paulo'."
+                "O fuso horário dos serviços deve ser 'America/Sao_Paulo'."
             )
-        if self._fuso_horario_analitico != "UTC":
+        if self.fuso_horario_analitico != "UTC":
             raise ErroValidacaoConfiguracao(
                 "O fuso horário analítico deve ser obrigatoriamente 'UTC'."
             )
-        if self._prefixo_filas != "enl.":
-            raise ErroValidacaoConfiguracao("O prefixo de filas deve ser 'enl.'.")
-        validar_url_http(self._endpoint_armazenamento, "armazenamento_objetos.endpoint_interno")
-        for chave_fila, nome_fila in self._filas_celery.items():
-            if not nome_fila.startswith(self._prefixo_filas):
-                raise ErroValidacaoConfiguracao(
-                    f"Fila '{chave_fila}' ('{nome_fila}') deve iniciar com '{self._prefixo_filas}'."
-                )
-
-    @property
-    def nome_projeto(self) -> str:
-        return self._nome_projeto
-
-    @property
-    def ambiente(self) -> str:
-        return self._ambiente
-
-    @property
-    def fuso_horario_servicos(self) -> str:
-        return self._fuso_horario_servicos
-
-    @property
-    def fuso_horario_analitico(self) -> str:
-        return self._fuso_horario_analitico
-
-    @property
-    def prefixo_filas(self) -> str:
-        return self._prefixo_filas
-
-    @property
-    def prefixo_servicos(self) -> str:
-        return self._prefixo_servicos
-
-    @property
-    def vhost_rabbitmq(self) -> str:
-        return self._vhost_rabbitmq
-
-    @property
-    def endpoint_armazenamento(self) -> str:
-        return self._endpoint_armazenamento
-
-    @property
-    def filas_celery(self) -> Mapping[str, str]:
-        return self._filas_celery
-
-    @property
-    def configuracao_volumes(self) -> ConfiguracaoVolumes:
-        return self._configuracao_volumes
-
+        if self.prefixo_filas != "enl.":
+            raise ErroValidacaoConfiguracao(
+                "O prefixo das filas exclusivas deve ser 'enl.'."
+            )
+        if self.prefixo_servicos != "enl_":
+            raise ErroValidacaoConfiguracao(
+                "O prefixo dos serviços exclusivos deve ser 'enl_'."
+            )

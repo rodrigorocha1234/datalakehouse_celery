@@ -1,40 +1,27 @@
-"""Modelos de configuração da camada SQL, catálogos Trino e projeto dbt Core."""
+"""Modelos e carregador de configuração da Camada SQL (Trino e dbt Core)."""
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import final
 
+from enterprise_news.gestao_configuracao.carregador_yaml import CarregadorConfiguracao
 from enterprise_news.gestao_configuracao.validadores_yaml import (
-    MapaYaml,
-    extrair_inteiro_positivo,
-    extrair_texto,
-    garantir_mapa,
-    garantir_sequencia,
+    obter_inteiro_obrigatorio,
+    obter_lista_textos,
+    obter_mapa_obrigatorio,
+    obter_texto_obrigatorio,
 )
 from enterprise_news.nucleo_dominio.excecoes_dominio import ErroValidacaoConfiguracao
 
 
-def _extrair_tupla_textos(mapa: MapaYaml, campo: str, contexto: str) -> tuple[str, ...]:
-    seq = garantir_sequencia(mapa.get(campo), f"{contexto}.{campo}")
-    itens: list[str] = []
-    for indice, item in enumerate(seq):
-        if not isinstance(item, str) or not item.strip():
-            raise ErroValidacaoConfiguracao(
-                f"Item '{contexto}.{campo}[{indice}]' deve ser texto não vazio."
-            )
-        itens.append(item.strip())
-    if not itens:
-        raise ErroValidacaoConfiguracao(f"Lista '{contexto}.{campo}' não pode ser vazia.")
-    return tuple(itens)
-
-
 @final
 @dataclass(frozen=True)
-class ConfiguracaoCamadaSql:
-    """Configuração tipada de Trino e dbt Core carregada de config/camada_sql.yaml."""
+class ConfiguracaoSql:
+    """Configuração validada de Trino e dbt Core carregada de `config/camada_sql.yaml`."""
 
-    trino_host: str
-    trino_porta: int
-    trino_usuario: str
+    host_trino: str
+    porta_trino: int
+    usuario_trino: str
     catalogo_silver: str
     schema_silver: str
     catalogo_gold: str
@@ -47,67 +34,73 @@ class ConfiguracaoCamadaSql:
     target_padrao_dbt: str
     camadas_modelos_dbt: tuple[str, ...]
     modelos_obrigatorios_dbt: tuple[str, ...]
-    tipos_testes_obrigatorios: tuple[str, ...]
+    tipos_testes_obrigatorios_dbt: tuple[str, ...]
     consultas_analiticas: tuple[str, ...]
 
-    @classmethod
-    def carregar_de_mapa(cls, raiz: MapaYaml) -> "ConfiguracaoCamadaSql":
-        """Constrói e valida ConfiguracaoCamadaSql a partir do mapa YAML."""
-        secao_sql = garantir_mapa(raiz.get("camada_sql"), "camada_sql")
-        secao_trino = garantir_mapa(secao_sql.get("trino"), "camada_sql.trino")
-        secao_dbt = garantir_mapa(secao_sql.get("dbt"), "camada_sql.dbt")
-
-        dir_cat = extrair_texto(
-            secao_trino, "diretorio_catalogos", "camada_sql.trino"
-        )
-        if not dir_cat.startswith("./volumes/enl_"):
+    def __post_init__(self) -> None:
+        if self.porta_trino <= 0:
+            raise ErroValidacaoConfiguracao("A porta do Trino deve ser maior que zero.")
+        if not self.catalogo_silver.startswith("enl_"):
             raise ErroValidacaoConfiguracao(
-                "O diretório de catálogos Trino deve residir em './volumes/enl_*'."
+                f"Catálogo Silver '{self.catalogo_silver}' deve iniciar com 'enl_'."
+            )
+        if not self.catalogo_gold.startswith("enl_"):
+            raise ErroValidacaoConfiguracao(
+                f"Catálogo Gold '{self.catalogo_gold}' deve iniciar com 'enl_'."
+            )
+        if not self.modelos_obrigatorios_dbt:
+            raise ErroValidacaoConfiguracao(
+                "A lista de modelos obrigatórios dbt não pode ser vazia."
             )
 
-        return cls(
-            trino_host=extrair_texto(secao_trino, "host", "camada_sql.trino"),
-            trino_porta=extrair_inteiro_positivo(
-                secao_trino, "porta", "camada_sql.trino"
-            ),
-            trino_usuario=extrair_texto(secao_trino, "usuario", "camada_sql.trino"),
-            catalogo_silver=extrair_texto(
-                secao_trino, "catalogo_silver", "camada_sql.trino"
-            ),
-            schema_silver=extrair_texto(
-                secao_trino, "schema_silver", "camada_sql.trino"
-            ),
-            catalogo_gold=extrair_texto(
-                secao_trino, "catalogo_gold", "camada_sql.trino"
-            ),
-            schema_gold=extrair_texto(
-                secao_trino, "schema_gold", "camada_sql.trino"
-            ),
-            diretorio_catalogos_trino=dir_cat,
-            catalogos_obrigatorios=_extrair_tupla_textos(
-                secao_trino, "catalogos_obrigatorios", "camada_sql.trino"
-            ),
-            nome_projeto_dbt=extrair_texto(
-                secao_dbt, "nome_projeto", "camada_sql.dbt"
-            ),
-            diretorio_projeto_dbt=extrair_texto(
-                secao_dbt, "diretorio_projeto", "camada_sql.dbt"
-            ),
-            perfil_dbt=extrair_texto(secao_dbt, "perfil", "camada_sql.dbt"),
-            target_padrao_dbt=extrair_texto(
-                secao_dbt, "target_padrao", "camada_sql.dbt"
-            ),
-            camadas_modelos_dbt=_extrair_tupla_textos(
-                secao_dbt, "camadas_modelos", "camada_sql.dbt"
-            ),
-            modelos_obrigatorios_dbt=_extrair_tupla_textos(
-                secao_dbt, "modelos_obrigatorios", "camada_sql.dbt"
-            ),
-            tipos_testes_obrigatorios=_extrair_tupla_textos(
-                secao_dbt, "tipos_testes_obrigatorios", "camada_sql.dbt"
-            ),
-            consultas_analiticas=_extrair_tupla_textos(
-                secao_sql, "consultas_analiticas", "camada_sql"
-            ),
-        )
 
+def carregar_configuracao_sql_padrao(caminho_arquivo: str | Path) -> ConfiguracaoSql:
+    """Carrega e valida `config/camada_sql.yaml` de forma fortemente tipada."""
+    raiz = CarregadorConfiguracao.carregar_mapa_yaml(Path(caminho_arquivo))
+    camada_sql = obter_mapa_obrigatorio(raiz, "camada_sql", "raiz")
+    trino = obter_mapa_obrigatorio(camada_sql, "trino", "camada_sql")
+    dbt = obter_mapa_obrigatorio(camada_sql, "dbt", "camada_sql")
+
+    return ConfiguracaoSql(
+        host_trino=obter_texto_obrigatorio(trino, "host", "camada_sql.trino"),
+        porta_trino=obter_inteiro_obrigatorio(trino, "porta", "camada_sql.trino"),
+        usuario_trino=obter_texto_obrigatorio(trino, "usuario", "camada_sql.trino"),
+        catalogo_silver=obter_texto_obrigatorio(
+            trino, "catalogo_silver", "camada_sql.trino"
+        ),
+        schema_silver=obter_texto_obrigatorio(
+            trino, "schema_silver", "camada_sql.trino"
+        ),
+        catalogo_gold=obter_texto_obrigatorio(
+            trino, "catalogo_gold", "camada_sql.trino"
+        ),
+        schema_gold=obter_texto_obrigatorio(trino, "schema_gold", "camada_sql.trino"),
+        diretorio_catalogos_trino=obter_texto_obrigatorio(
+            trino, "diretorio_catalogos", "camada_sql.trino"
+        ),
+        catalogos_obrigatorios=obter_lista_textos(
+            trino, "catalogos_obrigatorios", "camada_sql.trino"
+        ),
+        nome_projeto_dbt=obter_texto_obrigatorio(
+            dbt, "nome_projeto", "camada_sql.dbt"
+        ),
+        diretorio_projeto_dbt=obter_texto_obrigatorio(
+            dbt, "diretorio_projeto", "camada_sql.dbt"
+        ),
+        perfil_dbt=obter_texto_obrigatorio(dbt, "perfil", "camada_sql.dbt"),
+        target_padrao_dbt=obter_texto_obrigatorio(
+            dbt, "target_padrao", "camada_sql.dbt"
+        ),
+        camadas_modelos_dbt=obter_lista_textos(
+            dbt, "camadas_modelos", "camada_sql.dbt"
+        ),
+        modelos_obrigatorios_dbt=obter_lista_textos(
+            dbt, "modelos_obrigatorios", "camada_sql.dbt"
+        ),
+        tipos_testes_obrigatorios_dbt=obter_lista_textos(
+            dbt, "tipos_testes_obrigatorios", "camada_sql.dbt"
+        ),
+        consultas_analiticas=obter_lista_textos(
+            camada_sql, "consultas_analiticas", "camada_sql"
+        ),
+    )
